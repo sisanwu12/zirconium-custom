@@ -4,69 +4,6 @@
   "repository": "sisanwu12/zirconium-custom",
   "candidates": [
     {
-      "input_id": "0d3faf9ce0ddd6b1c7a4fcc1a4ada1849d3e66b9f83416f85c19c543fc305d78",
-      "digest": "sha256:9f7a7e5f8a8f0d90ad46d769b86869a833d5c965a201ccf512a156619153ecc4",
-      "tag": "candidate-20261113T065920Z-43382293943",
-      "built_at": "2026-11-13T07:01:22Z",
-      "ready_at": "2026-11-20T07:01:22Z",
-      "blocked": false,
-      "inputs": {
-        "base_digest": "sha256:c7c6e7e25811e09b000c1cdf7c2df2f77a090fe5a8ddddccf63f8b20328cd087",
-        "flclash": {
-          "version": "0.9.3",
-          "sha256": "42fbe1f9e41d9929ed95e869c05e6b5ac4dbb70b12afbaef0d00de2fd4bc4db5",
-          "url": "https://github.com/chen08209/FlClash/releases/download/v0.9.3/FlClash-0.9.3-linux-amd64.rpm"
-        },
-        "rpm": {
-          "edk2-ovmf": [
-            "edk2-ovmf-0:20260812-10.fc45.noarch"
-          ],
-          "libnotify": [
-            "libnotify-0:0.8.9-1.fc45.x86_64"
-          ],
-          "libvirt-client": [
-            "libvirt-client-0:12.6.0-4.fc45.x86_64"
-          ],
-          "libvirt-daemon-config-network": [
-            "libvirt-daemon-config-network-0:12.6.0-4.fc45.x86_64"
-          ],
-          "libvirt-daemon-kvm": [
-            "libvirt-daemon-kvm-0:12.6.0-4.fc45.x86_64"
-          ],
-          "python3": [
-            "python3-0:3.15.2-1.fc45.x86_64"
-          ],
-          "qemu-kvm": [
-            "qemu-kvm-2:11.1.3-1.fc45.x86_64"
-          ],
-          "swtpm": [
-            "swtpm-0:0.10.2-1.fc45.x86_64"
-          ],
-          "swtpm-tools": [
-            "swtpm-tools-0:0.10.2-1.fc45.x86_64"
-          ],
-          "virt-install": [
-            "virt-install-0:5.1.0-5.fc45.noarch"
-          ],
-          "virt-manager": [
-            "virt-manager-0:5.1.0-5.fc45.noarch"
-          ],
-          "virt-viewer": [
-            "virt-viewer-0:11.0-20.fc45.x86_64"
-          ],
-          "virtiofsd": [
-            "virtiofsd-0:1.14.0-2.fc45.x86_64"
-          ],
-          "waydroid": [
-            "waydroid-0:1.6.3-2.fc45.noarch"
-          ]
-        },
-        "recipe": "ddf3fccf8327522c6677c1914f454be0f98991795edcaab0c78071d0c760eb32",
-        "dependency_snapshot": "33778da7a224721592916aa1f120df45ee6dd83875d5f227a26d984b510957b9"
-      },
-      "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/43382293943"
-    },
-    {
       "input_id": "1417ef837795740cb8a0e7395947771a0f103b1f9ffe54d3046d4779b6315f4a",
       "digest": "sha256:caf5eb86c2fbd5e9316d3c101cba7906911370c7ce1a67361a11ed72490485a1",
       "tag": "candidate-20261113T195441Z-43496389077",
@@ -1262,6 +1199,69 @@
         "dependency_snapshot": "f0aff3ae9c3e2d67df94d9e7457074fcd8373e1d3821439d0bf767c25211ce32"
       },
       "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/46800261516"
+    },
+    {
+      "input_id": "acb3b8c9417ba62cbb51b983b75564ffb42737079c5b783c0b49da562112e82f",
+      "digest": "sha256:28d28e794d2c36a305a5e25db966e6c08daa342d6ae704dbb697d8511d852c11",
+      "tag": "candidate-20261203T075420Z-47061570835",
+      "built_at": "2026-12-03T07:57:02Z",
+      "ready_at": "2026-12-10T07:57:02Z",
+      "blocked": false,
+      "inputs": {
+        "base_digest": "sha256:cc203745384d02f3bdaa01fd4a3d452a79e6e33ffadb66458e0f890251a06c4b",
+        "flclash": {
+          "version": "0.9.5",
+          "sha256": "3836c81bcd58ebb3cf555fd4b39262d013d6354a1562b8554ec33ac01a92cee2",
+          "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-amd64.rpm"
+        },
+        "rpm": {
+          "edk2-ovmf": [
+            "edk2-ovmf-0:20261117-3.fc45.noarch"
+          ],
+          "libnotify": [
+            "libnotify-0:0.8.9-1.fc45.x86_64"
+          ],
+          "libvirt-client": [
+            "libvirt-client-0:12.6.0-4.fc45.x86_64"
+          ],
+          "libvirt-daemon-config-network": [
+            "libvirt-daemon-config-network-0:12.6.0-4.fc45.x86_64"
+          ],
+          "libvirt-daemon-kvm": [
+            "libvirt-daemon-kvm-0:12.6.0-4.fc45.x86_64"
+          ],
+          "python3": [
+            "python3-0:3.15.2-1.fc45.x86_64"
+          ],
+          "qemu-kvm": [
+            "qemu-kvm-2:11.1.3-1.fc45.x86_64"
+          ],
+          "swtpm": [
+            "swtpm-0:0.10.2-1.fc45.x86_64"
+          ],
+          "swtpm-tools": [
+            "swtpm-tools-0:0.10.2-1.fc45.x86_64"
+          ],
+          "virt-install": [
+            "virt-install-0:5.1.0-5.fc45.noarch"
+          ],
+          "virt-manager": [
+            "virt-manager-0:5.1.0-5.fc45.noarch"
+          ],
+          "virt-viewer": [
+            "virt-viewer-0:11.0-20.fc45.x86_64"
+          ],
+          "virtiofsd": [
+            "virtiofsd-0:1.15.0-1.fc45.x86_64"
+          ],
+          "waydroid": [
+            "waydroid-0:1.6.3-2.fc45.noarch"
+          ]
+        },
+        "recipe": "ddf3fccf8327522c6677c1914f454be0f98991795edcaab0c78071d0c760eb32",
+        "dependency_snapshot": "e4f75a054e189e2597cb11b6182b2538fca4e7d5e2e96175c6ccd7818f8a3546"
+      },
+      "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/47061570835"
     }
   ],
   "stable": {
