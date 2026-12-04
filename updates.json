@@ -1265,14 +1265,14 @@
     }
   ],
   "stable": {
-    "input_id": "d789e137a535f4cf47566e6920a59798b9edaadc6a03e2a61b251f41335f5cb2",
-    "digest": "sha256:f3ddcdd85167e31e9197350c409aea49c5388e8e6583a62c6ecce79f9837e496",
-    "tag": "candidate-20261126T084015Z-45784860234",
-    "built_at": "2026-11-26T08:41:58Z",
-    "ready_at": "2026-12-03T08:41:58Z",
+    "input_id": "dee0843bcc31d97f89fe48b2b510c7f47f3cb5d4efa6b35be7700576e06dd145",
+    "digest": "sha256:f8e016f15f3e1faca6f54e9a9b22edd737ef40f279f7f4a95c9ccc118ab4eb11",
+    "tag": "candidate-20261127T085130Z-45968632855",
+    "built_at": "2026-11-27T08:54:06Z",
+    "ready_at": "2026-12-04T08:54:06Z",
     "blocked": false,
     "inputs": {
-      "base_digest": "sha256:c1b7dfad02c485fcc7cca145107d23d54ac6e43ee038042d5620ca79b76f0381",
+      "base_digest": "sha256:ebf9a53b0a421ca18169ba142d3568f0d1014902275367735a09a5afc4dbc478",
       "flclash": {
         "version": "0.9.5",
         "sha256": "3836c81bcd58ebb3cf555fd4b39262d013d6354a1562b8554ec33ac01a92cee2",
@@ -1323,9 +1323,9 @@
         ]
       },
       "recipe": "ddf3fccf8327522c6677c1914f454be0f98991795edcaab0c78071d0c760eb32",
-      "dependency_snapshot": "1690de1bf8820e6a22abfd17c7a743b5018762ebfad0f04400964ac65e2a16b1"
+      "dependency_snapshot": "ae409ea7c0419330e77fb3b79fc608e5bf6a865b548c75f9c51407ee78037355"
     },
-    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/45784860234",
-    "promoted_at": "2026-12-04T08:03:57Z"
+    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/45968632855",
+    "promoted_at": "2026-12-04T21:00:31Z"
   }
 }
