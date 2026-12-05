@@ -1265,18 +1265,18 @@
     }
   ],
   "stable": {
-    "input_id": "dee0843bcc31d97f89fe48b2b510c7f47f3cb5d4efa6b35be7700576e06dd145",
-    "digest": "sha256:f8e016f15f3e1faca6f54e9a9b22edd737ef40f279f7f4a95c9ccc118ab4eb11",
-    "tag": "candidate-20261127T085130Z-45968632855",
-    "built_at": "2026-11-27T08:54:06Z",
-    "ready_at": "2026-12-04T08:54:06Z",
+    "input_id": "6a793d039ee251f9c91fa09f0a625009c42c405c8eabf8d7ae6cc00f22d21149",
+    "digest": "sha256:9f90a8c5468746a0d9fb6b5231ff7f62db431653c7dd31f200a4dc53bf040a6f",
+    "tag": "candidate-20261127T213007Z-46070549941",
+    "built_at": "2026-11-27T21:31:55Z",
+    "ready_at": "2026-12-04T21:31:55Z",
     "blocked": false,
     "inputs": {
       "base_digest": "sha256:ebf9a53b0a421ca18169ba142d3568f0d1014902275367735a09a5afc4dbc478",
       "flclash": {
         "version": "0.9.5",
         "sha256": "3836c81bcd58ebb3cf555fd4b39262d013d6354a1562b8554ec33ac01a92cee2",
-        "url": "https://github.com/chen08209/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-amd64.rpm"
+        "url": "https://github.com/Vialibrex/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-amd64.rpm"
       },
       "rpm": {
         "edk2-ovmf": [
@@ -1325,7 +1325,7 @@
       "recipe": "ddf3fccf8327522c6677c1914f454be0f98991795edcaab0c78071d0c760eb32",
       "dependency_snapshot": "ae409ea7c0419330e77fb3b79fc608e5bf6a865b548c75f9c51407ee78037355"
     },
-    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/45968632855",
-    "promoted_at": "2026-12-04T21:00:31Z"
+    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/46070549941",
+    "promoted_at": "2026-12-05T08:05:32Z"
   }
 }
