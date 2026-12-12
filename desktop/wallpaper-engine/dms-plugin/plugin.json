@@ -1,0 +1,12 @@
+{
+  "id": "weWallpaperSync",
+  "name": "Wallpaper Engine Static Image Sync",
+  "description": "Sync we-layerd preview stills to DMS desktop and lock screen",
+  "version": "1.0.0",
+  "author": "Local desktop integration",
+  "type": "daemon",
+  "capabilities": ["daemon"],
+  "component": "./WallpaperSync.qml",
+  "icon": "wallpaper",
+  "permissions": ["settings_read", "settings_write"]
+}

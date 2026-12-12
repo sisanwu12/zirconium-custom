@@ -233,3 +233,5 @@ waydroid show-full-ui
 ## 本机桌面集成
 
 桌面应用启动、chat 容器打开宿主浏览器、输入法兼容和 DMS 登录壁纸同步的安装与撤销说明见 [desktop/README.md](desktop/README.md)。这些脚本按需在宿主机执行，不参与系统镜像构建。
+
+Steam Wallpaper Engine 资源的原生播放、DMS 主题和锁屏首帧同步，以及静态壁纸恢复见 [动态壁纸集成](desktop/wallpaper-engine/README.md)。

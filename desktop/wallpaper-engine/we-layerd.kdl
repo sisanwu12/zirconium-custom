@@ -1,0 +1,6 @@
+// Only the rendered wallpaper belongs in niri's overview backdrop.
+// The input-only proxy must remain outside it.
+layer-rule {
+    match namespace="^wallpaper-engine-renderer$"
+    place-within-backdrop true
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=Native Wallpaper Engine wallpapers (we-layerd)
+PartOf=graphical-session.target dms.service
+After=graphical-session.target dms.service
+Requisite=graphical-session.target dms.service
+ConditionPathExists=%h/.config/we-layerd/config.toml
+
+[Service]
+Type=simple
+ExecStartPre=%h/.local/bin/wallpaper-mode external
+ExecStart=%h/.local/bin/we-layerd run --config %h/.config/we-layerd/config.toml
+ExecStartPost=%h/.local/bin/wallpaper-mode verify
+ExecStopPost=%h/.local/bin/wallpaper-mode restore-settings
+Restart=no
+TimeoutStartSec=45
+TimeoutStopSec=15
+
+[Install]
+# DMS itself starts after graphical-session.target. Enabling here avoids
+# target -> wallpaper -> DMS -> target ordering cycles at graphical login.
+WantedBy=dms.service
