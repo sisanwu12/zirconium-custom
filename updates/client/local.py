@@ -11,7 +11,7 @@ from .core import Change, Progress, atomic_link, download, get_json, say, versio
 
 SPECS = {
     "code": ("vscode", None, None, "VSCode-linux-x64/code"),
-    "xmcl": ("XMCL", "Voxelum/x-minecraft-launcher", r"xmcl-[0-9.]+-x86_64\.AppImage", None),
+    "helium": ("helium", "imputnet/helium-linux", r"helium-[0-9.]+-x86_64_linux\.tar\.xz", "helium-wrapper"),
     "localsend": ("LocalSend", "localsend/localsend", r"LocalSend-[0-9.]+-linux-x86-64\.tar\.gz", "localsend_app"),
 }
 

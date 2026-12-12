@@ -79,6 +79,10 @@ class System:
     def available(self):
         return bool(shutil.which("bootc")) and Path("/run/ostree-booted").exists()
 
+    def fetch_state(self):
+        return notify.fetch_state(self.repository, on_retry=lambda attempt, delay:
+            say(f"  系统元数据：网络中断，{delay} 秒后重试 {attempt}/2（GitHub 官方备用入口）"))
+
     def local_status(self):
         # bootc status needs root on some releases; rpm-ostree's read-only D-Bus API does not.
         status = json.loads(capture(["rpm-ostree", "status", "--json"]))
@@ -87,7 +91,7 @@ class System:
         return self.booted.get("container-image-reference-digest", "")
 
     def plan(self):
-        state = notify.fetch_state(self.repository)
+        state = self.fetch_state()
         digest = self.local_status()
         current = next((c for c in state.get("candidates", []) if c["digest"] == digest), {})
         if (state.get("stable") or {}).get("digest") == digest:
@@ -149,7 +153,7 @@ class System:
 
     def apply(self, change):
         # Revalidate publication/age/block status after the possibly long application phase.
-        state = notify.fetch_state(self.repository)
+        state = self.fetch_state()
         stable = notify.available_update(state, datetime.now(timezone.utc), self.current_id, self.built_at)
         if not stable or stable["digest"] != change.data["digest"]:
             raise RuntimeError("云端正式版本或阻止状态已改变，请重新运行 update system 查看计划")

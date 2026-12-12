@@ -35,7 +35,7 @@ FlClash 的 TUN 仍需在程序内启用并完成其授权流程。本仓库不�
 bash updates/install-update.sh
 update --check
 update
-update code xmcl              # 仅选择这些应用
+update code helium              # 仅选择这些应用
 update wechat feishu           # chat 容器里的单独应用
 update home-manager nix        # Home Manager 完整配置和 Nix 自身
 update system                  # 仅系统；仍需独立确认与 sudo

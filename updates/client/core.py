@@ -1,15 +1,19 @@
 """Shared plan, transport, progress and process primitives; no shell evaluation."""
 from dataclasses import dataclass, field
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import re
+import ssl
 import subprocess
 import sys
 import shutil
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -32,8 +36,9 @@ _last_status = 0.0
 
 def clean_text(message):
     # Metadata is untrusted terminal text, not terminal control sequences.
+    message = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(message))
     return "".join(c if c in "\n\t" or not unicodedata.category(c).startswith("C") else "?"
-                   for c in str(message))
+                   for c in message)
 
 
 def clear_status():
@@ -120,20 +125,66 @@ def live(args, *, cwd=None, env=None):
         raise RuntimeError(f"{args[0]} 失败 ({code})")
 
 
-def request(url, headers=None):
+class IncompleteDownload(ValueError):
+    pass
+
+
+def retry_network(operation, label):
+    """Retry an entire read, never installation, validation, or a version lookup."""
+    for attempt in range(3):
+        try:
+            return operation()
+        except (urllib.error.URLError, ssl.SSLError, TimeoutError, ConnectionError,
+                http.client.IncompleteRead, http.client.RemoteDisconnected, IncompleteDownload) as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+                if error.code not in (500, 502, 503, 504):
+                    raise
+            if attempt == 2:
+                raise
+            say(f"  {label}：网络中断，{2 ** attempt} 秒后重试 {attempt + 1}/2")
+            time.sleep(2 ** attempt)
+
+
+def request(url, headers=None, *, data=None, timeout=45):
     if urllib.parse.urlsplit(url).scheme != "https":
         raise ValueError("下载地址必须使用 HTTPS")
-    response = urllib.request.urlopen(urllib.request.Request(url, headers={
-        "User-Agent": "zirconium-updater/2", "Cache-Control": "no-cache", **(headers or {})}), timeout=45)
+    response = urllib.request.urlopen(urllib.request.Request(url, data=data, headers={
+        "User-Agent": "zirconium-updater/2", "Cache-Control": "no-cache", **(headers or {})}), timeout=timeout)
     if urllib.parse.urlsplit(response.geturl()).scheme != "https":
         response.close()
         raise ValueError("下载重定向离开 HTTPS")
     return response
 
 
+def configure_network(config):
+    """Use an explicit updater proxy for Python and inherited subprocesses."""
+    if "proxy" not in config:
+        return
+    proxy = config["proxy"]
+    try:
+        parsed = urllib.parse.urlsplit(proxy) if isinstance(proxy, str) else None
+        valid = (parsed and parsed.scheme == "http" and parsed.hostname and parsed.port
+                 and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+                 and not any(c.isspace() or ord(c) < 32 for c in proxy))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("proxy 必须是包含端口的 HTTP 代理地址，例如 http://127.0.0.1:7890")
+    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+        os.environ[name] = proxy
+    # urlopen caches its default opener, possibly created before configuration.
+    urllib.request.install_opener(urllib.request.build_opener())
+
+
 def get_json(url):
-    with request(url) as response:
-        data = response.read(8 * 1024 * 1024 + 1)
+    def read():
+        with request(url) as response:
+            return response.read(8 * 1024 * 1024 + 1)
+    data = retry_network(read, "元数据")
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("元数据过大")
     return json.loads(data)
@@ -160,6 +211,12 @@ class Progress:
 
 
 def download(url, path, label, expected=None):
+    # Each attempt truncates the partial file and resets the hash and byte count.
+    # The URL/digest stay pinned to the preview; callers activate only on success.
+    return retry_network(lambda: _download_once(url, path, label, expected), label + " 下载")
+
+
+def _download_once(url, path, label, expected):
     digest = hashlib.sha256()
     with request(url) as response, path.open("wb") as output:
         total = int(response.headers.get("Content-Length") or 0)
@@ -172,7 +229,7 @@ def download(url, path, label, expected=None):
             done += len(chunk)
             progress.show(done)
         if not done or total and total != done:
-            raise ValueError("下载不完整")
+            raise IncompleteDownload("下载不完整")
         if expected and digest.hexdigest().lower() != expected.lower():
             raise ValueError("SHA-256 校验失败，保留旧版本")
         progress.show(done, finished=True)

@@ -5,12 +5,16 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import html
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 
@@ -33,14 +37,40 @@ def parse_time(value):
     return result
 
 
-def fetch_state(repository):
+def fetch_state(repository, *, on_retry=None):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository):
         raise ValueError("Invalid repository")
-    url = f"https://raw.githubusercontent.com/{repository}/update-state/updates.json"
-    request = urllib.request.Request(url, headers={"User-Agent": "zirconium-custom-notifier",
-                                                 "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=45) as response:
-        data = response.read(8 * 1024 * 1024 + 1)
+    raw = f"https://raw.githubusercontent.com/{repository}/update-state/updates.json"
+    api = f"https://api.github.com/repos/{repository}/contents/updates.json?ref=update-state"
+    # Both official endpoints read the same branch/file. Do not rely solely on
+    # repeated connections to a failing raw-content host.
+    urls = (raw, api, api)
+    for attempt, url in enumerate(urls):
+        request = urllib.request.Request(url, headers={"User-Agent": "zirconium-custom-notifier",
+                                                     "Cache-Control": "no-cache",
+                                                     "Accept": "application/vnd.github.raw+json"})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = response.read(8 * 1024 * 1024 + 1)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code not in (500, 502, 503, 504):
+                raise
+            failure = error
+        except (urllib.error.URLError, TimeoutError, ConnectionError,
+                ssl.SSLError, http.client.IncompleteRead) as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise
+            failure = error
+        else:
+            break
+        if attempt == len(urls) - 1:
+            raise RuntimeError("系统元数据连接失败（已尝试 3 次，含 GitHub 官方备用入口）："
+                               + str(failure)) from failure
+        if on_retry:
+            on_retry(attempt + 1, 2 ** attempt)
+        time.sleep(2 ** attempt)
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("Update metadata is too large")
     state = json.loads(data)

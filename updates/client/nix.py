@@ -112,7 +112,12 @@ class HomeManager:
         backup.write_bytes(self.original_lock)
         (self.state / "home-manager-previous-generation").write_text(self.generation + "\n")
         say("  Home Manager 激活：执行配置步骤（无总量百分比）")
-        live([str(target / "activate")])
+        # The complete generation has already been realised. nix-env may still
+        # query substitutes for its tiny user-environment derivation; build that
+        # locally so a cache outage cannot interrupt profile installation.
+        activation_env = {**os.environ, "NIX_CONFIG": os.environ.get("NIX_CONFIG", "")
+                          + "\nsubstitute = false\n"}
+        live([str(target / "activate")], env=activation_env)
         # Persist only the exact lock used for the successfully activated generation.
         if tree_hash(self.directory) != self.original_hash:
             raise RuntimeError("激活期间源配置被修改；新 generation 已激活，但未覆盖 flake.lock")

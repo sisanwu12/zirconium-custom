@@ -2,15 +2,17 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import secrets
 import subprocess
 import tarfile
+import time
 import urllib.parse
 import urllib.request
 
-from .core import detail
+from .core import IncompleteDownload, detail, request, retry_network
 
 
 CONTAINER = 'chat'
@@ -29,9 +31,19 @@ def command(args, capture=True, timeout=180):
     return result.stdout.strip() if capture else ''
 
 
+def container_command(args, *, tty=False):
+    proxy_env = []
+    for name in ('http_proxy', 'https_proxy', 'no_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'):
+        if name in os.environ:
+            # Podman inherits values by name; keep proxy credentials out of argv/logs.
+            proxy_env.extend(['--env', name])
+    return ['podman', 'exec', *(['--tty'] if tty else []), '--user', '0',
+            '--env', 'LC_ALL=C', '--env', 'DEBIAN_FRONTEND=noninteractive',
+            *proxy_env, CONTAINER, *args]
+
+
 def in_chat(*args, capture=True, timeout=180):
-    return command(['podman', 'exec', '--user', '0', '--env', 'LC_ALL=C',
-                    '--env', 'DEBIAN_FRONTEND=noninteractive', CONTAINER, *args], capture, timeout)
+    return command(container_command(args), capture, timeout)
 
 
 def ensure_container():
@@ -61,10 +73,10 @@ def is_newer(installed, latest):
 def fetch(url, limit=2 * 1024 * 1024, *, data=None, headers=None):
     if urllib.parse.urlsplit(url).scheme != 'https':
         raise ValueError('Official downloads must use HTTPS')
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers={**HEADERS, **(headers or {})}), timeout=30) as response:
-        if urllib.parse.urlsplit(response.geturl()).scheme != 'https':
-            raise ValueError('Official metadata redirected away from HTTPS')
-        data = response.read(limit + 1)
+    def read():
+        with request(url, headers={**HEADERS, **(headers or {})}, data=data, timeout=30) as response:
+            return response.read(limit + 1)
+    data = retry_network(read, '官方元数据')
     if len(data) > limit:
         raise ValueError('Official metadata exceeds size limit')
     return data
@@ -136,7 +148,7 @@ def read_deb_control(stream):
             raise ValueError('DEB control metadata exceeds 1 MiB')
         data = stream.read(size)
         if len(data) != size:
-            raise ValueError('Truncated DEB metadata')
+            raise IncompleteDownload('Truncated DEB metadata')
         return data
 
     if read_exact(8) != b'!<arch>\n':
@@ -178,9 +190,10 @@ def official_release(package):
         raise ValueError('Official download must use HTTPS')
     headers = {**HEADERS, 'Range': 'bytes=0-1048575'}
     # Even when a server ignores Range, consume only the archive's initial metadata.
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
-        fields = read_deb_control(response)
-        resolved = response.geturl()
+    def read():
+        with request(url, headers=headers, timeout=30) as response:
+            return read_deb_control(response), response.geturl()
+    fields, resolved = retry_network(read, '官方 DEB 元数据')
     if fields['Package'] != package or fields['Architecture'] != 'amd64':
         raise ValueError('Official DEB has an unexpected package name or architecture')
     if urllib.parse.urlsplit(resolved).scheme != 'https':
@@ -189,7 +202,20 @@ def official_release(package):
 
 
 def refresh_apt():
-    in_chat('apt-get', *APT_OPTIONS, 'update', timeout=180)
+    for attempt in range(3):
+        try:
+            in_chat('apt-get', *APT_OPTIONS, 'update', timeout=180)
+            return
+        except RuntimeError as error:
+            transient = any(token in str(error).lower() for token in (
+                'connection failed', 'could not connect', 'could not handshake',
+                'connection timed out', 'connection reset', 'temporary failure resolving',
+                'network is unreachable', '502 bad gateway', '503 service unavailable',
+                '504 gateway time-out'))
+            if not transient or attempt == 2:
+                raise
+            detail(f'  chat: APT 网络中断，重试 {attempt + 1}/2（不安装软件）')
+            time.sleep(2 ** attempt)
 
 
 def apt_updates():

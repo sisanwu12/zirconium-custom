@@ -16,7 +16,7 @@ update
 
 ```bash
 update                       # 默认检测全部已安装的受支持目标，展示变更与系统倒计时
-update code xmcl              # 仅更新这两个软件
+update code helium              # 仅更新这两个软件
 update code,localsend         # 也支持逗号
 update wechat feishu          # 仅更新 chat 容器里的微信和飞书
 update chat:apt               # 仅更新 chat 容器的 APT 软件包
@@ -39,14 +39,14 @@ update --list                 # 所有目标及别名
 | 目标 | 更新单位及展示内容 |
 | --- | --- |
 | `code` / `vscode` | `~/.local/opt/vscode/current` 管理的 VS Code，版本与发布说明链接 |
-| `xmcl`、`localsend` | 现有 `~/.local/opt` 安装，固定发布资产、SHA-256 和版本 |
+| `helium`、`localsend` | 现有 `~/.local/opt` 安装，固定发布资产、SHA-256 和版本 |
 | `chat`、`chat:apt` | 现有 `chat` Distrobox，逐个列出 APT 包版本；固定已求解的版本集合 |
 | `qq`、`wechat`、`feishu`、`wemeet` | 对应官方 DEB 单独选择，下载后再次验证包名、架构、版本和厂商提供的摘要 |
 | `home-manager` / `hm` | 整个 flake 的锁文件与 generation，逐项列出包版本、构建变化及 flake revision |
 | `nix` | 本机的 Determinate Nix，精确指定已展示版本，单独 sudo 授权 |
 | `system` / `os` | 本仓库正式系统镜像，基础镜像、定制 RPM、FlClash、构建配置与依赖快照变化 |
 
-Home Manager 共享 `nixpkgs` 和 `flake.lock`，因此是一个声明式事务，不能像独立安装的应用一样只替换其中的 kitty 而声称其他包不变。请用 `update home-manager` 查看所有受影响的软件再确认；`update kitty` 或 `home-manager:kitty` 会明确报错。系统里的 FlClash、Waydroid 和 KVM RPM 同样随完整系统镜像更新。当前不接管 Homebrew、Flatpak、独立 Nix profile 或 Waydroid 的 Android 镜像；它们不属于旧客户端的管理范围。非 Determinate 的 Nix 安装会明确报告不支持，而不会误用升级命令。
+Home Manager 共享 `nixpkgs` 和 `flake.lock`，因此是一个声明式事务，不能像独立安装的应用一样只替换其中的 kitty 而声称其他包不变。请用 `update home-manager` 查看所有受影响的软件再确认；`update kitty` 或 `home-manager:kitty` 会明确报错。系统里的 FlClash、Waydroid 和 KVM RPM 同样随完整系统镜像更新。XMCL 已改用 Flathub 的 `app.xmcl.voxelum`，不再提供本地 AppImage 更新目标；由 Flatpak 管理更新。Helium 使用 [官方 Linux 发布](https://github.com/imputnet/helium-linux/releases) 的 x86_64 `tar.xz` 包，安装位置为 `~/.local/opt/helium/current`。当前不接管 Homebrew、Flatpak、独立 Nix profile 或 Waydroid 的 Android 镜像；它们不属于旧客户端的管理范围。非 Determinate 的 Nix 安装会明确报告不支持，而不会误用升级命令。
 
 QQ 的新版 `QQNTV2` 安装包需要临时签名，裸链接会返回 403。客户端使用 [QQ 官网](https://im.qq.com/) 的公开 `UrlSign/GetSign` 接口获取下载授权；检查时读取签名链接的 DEB 头部，正式下载前重新为**同一个安装包路径**签名，避免用户确认等待期间签名过期。下载遇到 403 时仅续签重试一次，不改版本、不切换第三方镜像；下载后仍校验包名、架构与预览版本。
 
@@ -57,6 +57,7 @@ QQ 的新版 `QQNTV2` 安装包需要临时签名，裸链接会返回 403。客
 - 本地应用与官方 DEB：实际下载字节、百分比、MiB、速率；没有 Content-Length 时显示已传输字节和“总量未知”。摘要校验完成才显示下载 100%。
 - tar 软件安装：按实际解包字节显示百分比；完成后原子切换 `current`，保留旧安装。AppImage 无解包阶段，校验完成后直接原子激活。
 - Home Manager：解析 Nix 的结构化活动，在同一状态行轮换显示 store path 下载/写入字节百分比、已完成任务数和构建阶段。默认隐藏常规构建日志，失败时显示最后 30 条；`--verbose` 显示完整日志。总任务数可能随依赖发现而增长。
+- Nix 缓存下载警告：默认仅显示站点和错误原因，省略服务器返回的 HTML 错误页；同一站点、同一错误跨软件包合并，阶段结束时汇总警告次数（含重试）。其他错误继续显示；`--verbose` 保留完整原始警告，失败摘要也不会重新展开被省略的网页。
 - APT 和 bootc：保留终端及包管理器原生下载、安装、镜像层进度。Nix daemon 升级保留官方升级器日志。后端未提供总量的步骤不显示虚构的平滑进度条。
 - 每个软件显示 `[当前项/总项数]`、开始、完成或失败；检测较慢时每 20 秒在状态行更新已用时。
 
@@ -95,6 +96,36 @@ QQ 的新版 `QQNTV2` 安装包需要临时签名，裸链接会返回 403。客
 ```bash
 cp -P --remove-destination ~/.local/bin/update.before-unified-update ~/.local/bin/update
 cp -P --remove-destination ~/.local/bin/opt-updater.before-unified-update ~/.local/bin/opt-updater
+```
+
+### 网络与代理
+
+遇到 APT 连接 `198.18.0.x` 失败，或系统元数据请求报 TLS EOF 时，先检查 FlClash 的 TUN 和代理连通性。`198.18.0.0/16` 是常见的 Fake-IP 地址池；DNS 返回这个地址不代表请求已被 TUN 成功接管（参见 [Mihomo DNS 配置](https://wiki.metacubex.one/config/dns/)）。
+
+可在上述 `config.json` 中添加 `"proxy": "http://127.0.0.1:7890"`，让 `update` 的 HTTPS 请求及其子进程显式使用本机 HTTP 代理。端口应与 FlClash 的实际 mixed-port 一致；HTTPS 目标也使用 `http://` 代理地址，通过 CONNECT 建立 TLS 连接。配置只影响本次 update 进程，不修改系统代理、APT 源或证书验证。代理必须运行；移除该字段即可恢复默认网络行为。独立的系统通知程序仍使用自己的运行环境。
+
+未配置 `proxy` 时沿用已有的 `http_proxy` / `https_proxy` 环境变量。检查和安装均向 chat 容器传递已有的大小写代理变量及 `no_proxy`，避免宿主机能访问、容器 APT 却没有使用代理。使用 `127.0.0.1` 要求 chat 共享宿主网络（Distrobox 通常如此）；独立网络容器需改用其可访问的代理地址。此配置不改变 Nix daemon 或 sudo 后的 bootc 服务环境。
+
+如果代理对 Ubuntu HTTP 源持续返回 `502 Bad Gateway`，可先验证官方 HTTPS 地址，再备份 chat 的 `/etc/apt/sources.list.d/ubuntu.sources`，将其中 `archive.ubuntu.com` 和 `security.ubuntu.com` 的 URI 协议改为 `https://`。发行版、组件和 `Signed-By` 保持原值，不关闭 TLS 或 APT 签名验证。客户端不会自动改写容器的软件源。
+
+应用元数据、官方 DEB 头部、安装包下载、系统元数据和 APT 索引刷新遇到临时连接、TLS 中断或网关错误时，最多尝试三轮，轮次之间等待 1、2 秒。安装包每次从头下载并重新计算摘要，始终使用预览中的同一 URL 和摘要。证书验证、SHA-256、签名或元数据校验失败不会按网络错误重试。系统元数据每次请求超时为 20 秒；APT 各轮仍保留自身的下载重试。重试耗尽会继续报告失败，不把缓存视为最新，也不会重试安装或激活脚本。
+
+Home Manager 完成构建后，激活进程通过临时 `NIX_CONFIG` 设置 `substitute = false`，让 `nix-env` 在本地生成软件 profile，避免为已构建的 generation 再查询缓存元数据。已有 `NIX_CONFIG` 设置保留，构建阶段继续按原配置下载依赖；不修改 Nix daemon 的全局设置。自定义激活脚本若要求下载尚未构建的包，需要把依赖声明到 generation 中。参见 [Nix substitute 配置](https://nix.dev/manual/nix/2.30/command-ref/conf-file#conf-substitute)。
+
+如果 USTC 缓存持续返回 `429 Rate limited`，或 SJTU 缓存持续发生 HTTP/2 中断，可先验证官方 `https://cache.nixos.org/nix-cache-info` 和所需包的 `.narinfo`。验证后，备份已有 `~/.config/nix/nix.conf`，再在用户配置中覆盖 `substituters`，例如本项目的 Determinate Nix 环境：
+
+```ini
+substituters = https://cache.nixos.org/ https://install.determinate.systems/
+```
+
+这会影响该用户后续的 Nix 命令，不改 `/etc/nix/nix.conf` 或签名验证设置；保留该环境原有的厂商缓存。非特权用户只能选择 daemon 已允许的缓存；检查实际命令有无“不受信任的 substituter”警告。恢复时还原用户配置备份；若原文件不存在，移除新建文件即可。缓存选择规则见 [Nix substituters](https://nix.dev/manual/nix/stable/command-ref/conf-file.html#conf-substituters)。
+
+系统元数据首选 GitHub 原始文件入口；若连接中断（包括 `Remote end closed connection without response`）、TLS 中断或网关错误，后两次尝试使用 [GitHub 官方 Contents API](https://docs.github.com/en/rest/repos/contents#get-repository-content) 的原始文件格式，仍读取同一仓库 `update-state` 分支的 `updates.json`。总计最多三次请求，校验规则保持一致；终端会显示重试，最终失败会注明已尝试次数。不会使用第三方镜像或缓存元数据判断系统已是最新。
+
+仅检查 APT 和系统元数据：
+
+```bash
+update --check chat:apt system
 ```
 
 ## 代码结构与验证

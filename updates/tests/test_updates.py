@@ -1,11 +1,16 @@
 import copy
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import http.client
+import io
+import json
 import os
+import ssl
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+import urllib.error
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,6 +187,73 @@ class DetectionTests(unittest.TestCase):
 
 
 class NotificationTests(unittest.TestCase):
+    def test_metadata_retries_tls_failure_and_revalidates_successful_response(self):
+        from unittest.mock import Mock
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = json.dumps(state()).encode()
+        with patch.object(notify.urllib.request, "urlopen", side_effect=[
+                urllib.error.URLError("UNEXPECTED_EOF_WHILE_READING"), response]) as open_, \
+             patch.object(notify.time, "sleep") as sleep:
+            self.assertEqual(notify.fetch_state("example/custom"), state())
+        self.assertEqual(open_.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    def test_metadata_retries_are_bounded_and_http_404_is_not_retried(self):
+        for error, count, expected in ((urllib.error.URLError("TLS EOF"), 3, RuntimeError),
+                                      (http.client.RemoteDisconnected("Remote end closed connection without response"),
+                                       3, RuntimeError),
+                                      (urllib.error.HTTPError("https://example.org", 404, "missing", {}, None),
+                                       1, urllib.error.HTTPError)):
+            with self.subTest(error=error), \
+                 patch.object(notify.urllib.request, "urlopen", side_effect=error) as open_, \
+                 patch.object(notify.time, "sleep"), self.assertRaises(expected) as raised:
+                notify.fetch_state("example/custom")
+            self.assertEqual(open_.call_count, count)
+            if count == 3:
+                self.assertIn("已尝试 3 次", str(raised.exception))
+
+    def test_remote_disconnect_switches_to_official_api_for_same_file_and_branch(self):
+        response = io.BytesIO(json.dumps(state()).encode())
+        retry = Mock()
+        with patch.object(notify.urllib.request, "urlopen", side_effect=[
+                http.client.RemoteDisconnected("Remote end closed connection without response"), response]) as open_, \
+             patch.object(notify.time, "sleep") as sleep:
+            self.assertEqual(notify.fetch_state("example/custom", on_retry=retry), state())
+        first, second = [call.args[0] for call in open_.call_args_list]
+        self.assertEqual(first.full_url, "https://raw.githubusercontent.com/example/custom/update-state/updates.json")
+        self.assertEqual(second.full_url, "https://api.github.com/repos/example/custom/contents/updates.json?ref=update-state")
+        self.assertEqual(second.get_header("Accept"), "application/vnd.github.raw+json")
+        retry.assert_called_once_with(1, 1)
+        sleep.assert_called_once_with(1)
+
+    def test_fallback_metadata_still_requires_same_repository_and_schema(self):
+        for data in ({"schema": 1, "repository": "other/repository"},
+                     {"schema": 2, "repository": "example/custom"}):
+            with self.subTest(data=data), \
+                 patch.object(notify.urllib.request, "urlopen", side_effect=[
+                     http.client.RemoteDisconnected(), io.BytesIO(json.dumps(data).encode())]) as open_, \
+                 patch.object(notify.time, "sleep"), self.assertRaises(ValueError):
+                notify.fetch_state("example/custom")
+            self.assertEqual(open_.call_count, 2)
+
+    def test_certificate_validation_failure_is_not_retried_or_sent_to_fallback(self):
+        error = urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed"))
+        with patch.object(notify.urllib.request, "urlopen", side_effect=error) as open_, \
+             patch.object(notify.time, "sleep") as sleep, self.assertRaises(urllib.error.URLError):
+            notify.fetch_state("example/custom")
+        open_.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_malformed_metadata_is_not_retried(self):
+        response = io.BytesIO(b'{}')
+        with patch.object(notify.urllib.request, "urlopen", return_value=response) as open_, \
+             patch.object(notify.time, "sleep") as sleep, self.assertRaises(ValueError):
+            notify.fetch_state("example/custom")
+        open_.assert_called_once()
+        sleep.assert_not_called()
+
     def test_notification_cli_only_runs_notify_send(self):
         update = candidate(7, 1)
         with tempfile.TemporaryDirectory() as cache, \

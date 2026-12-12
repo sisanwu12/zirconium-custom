@@ -2,8 +2,10 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import ssl
 import sys
 import tarfile
 import tempfile
@@ -100,8 +102,8 @@ class WorkflowTests(unittest.TestCase):
                 execute.assert_not_called()
 
     def test_selectors_are_exact_deduplicated_and_reject_unknown(self):
-        self.assertEqual(cli.selectors(["vscode,xmcl", "code", "wechat"]), ["code", "xmcl", "chat:wechat"])
-        for bad in ("--all", "$(touch /tmp/bad)", "home-manager:kitty", "coed"):
+        self.assertEqual(cli.selectors(["vscode,helium", "code", "wechat"]), ["code", "helium", "chat:wechat"])
+        for bad in ("xmcl", "--all", "$(touch /tmp/bad)", "home-manager:kitty", "coed"):
             with self.assertRaises(ValueError):
                 cli.selectors([bad])
 
@@ -115,7 +117,7 @@ class WorkflowTests(unittest.TestCase):
 
 class SystemTests(unittest.TestCase):
     def test_countdown_boundaries_and_blocked(self):
-        items = [candidate(6, 1), candidate(1, 2), candidate(12, 3, blocked=True)]
+        items = [candidate(6, 1), candidate(1, 2), candidate(5, 3, blocked=True)]
         result = system.pending_candidates({"candidates": items}, NOW, "old")
         self.assertEqual([seconds for _, seconds in result], [86400 + 1980, 6 * 86400 + 1980])
         item = candidate(7)
@@ -208,7 +210,114 @@ class SystemTests(unittest.TestCase):
         self.assertIn("FlClash: 1 → 2", output)
 
 
+class ProxyTests(unittest.TestCase):
+    def test_configured_proxy_reaches_python_metadata_and_subprocess_environment(self):
+        proxy = "http://127.0.0.1:7890"
+        with patch.dict(os.environ, {"https_proxy": "http://old:8080"}, clear=True), \
+             patch.object(core.urllib.request, "install_opener") as install:
+            core.configure_network({"proxy": proxy})
+            self.assertEqual(core.urllib.request.getproxies(), {"http": proxy, "https": proxy})
+            self.assertEqual(os.environ["HTTPS_PROXY"], proxy)
+            # Both the system notifier and application fetchers use this shared urllib opener.
+            install.assert_called_once()
+
+    def test_no_proxy_config_preserves_environment_and_bypass_rules(self):
+        env = {"https_proxy": "http://proxy:8080", "no_proxy": "localhost,example.org"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(core.urllib.request, "install_opener") as install:
+            core.configure_network({})
+            self.assertEqual(dict(os.environ), env)
+            core.configure_network({"proxy": "http://127.0.0.1:7890"})
+            self.assertEqual(os.environ["no_proxy"], env["no_proxy"])
+            self.assertEqual(install.call_count, 1)
+
+    def test_invalid_proxy_fails_before_changing_network(self):
+        for value in (None, 7890, "", "socks5://localhost:7890", "http://localhost",
+                      "http://localhost:bad", "http://localhost:7890/path",
+                      "http://localhost:7890?token=secret", "http://localhost:7890\n"):
+            with self.subTest(value=value), patch.dict(os.environ, {}, clear=True), \
+                 self.assertRaises(ValueError) as error:
+                core.configure_network({"proxy": value})
+            self.assertNotIn("secret", str(error.exception))
+
+    def test_chat_check_and_install_inherit_proxy_values_without_logging_credentials(self):
+        env = {"http_proxy": "http://user:secret@127.0.0.1:7890", "HTTPS_PROXY": "http://proxy:7890",
+               "no_proxy": "localhost"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(chat.source, "command", return_value="ok") as run, \
+             patch("sys.stdout.isatty", return_value=True):
+            self.assertEqual(chat.source.in_chat("apt-get", "update"), "ok")
+            check = run.call_args.args[0]
+            install = chat.container_command(["apt-get", "install", "package=1"])
+        for args in (check, install):
+            for name in env:
+                self.assertIn(["--env", name], [args[i:i + 2] for i in range(len(args) - 1)])
+            self.assertNotIn("secret", " ".join(args))
+            self.assertNotIn("https_proxy", args)
+        self.assertIn("--tty", install)
+        self.assertNotIn("--tty", check)
+
+
 class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.sleep = patch.object(core.time, "sleep").start()
+        self.addCleanup(patch.stopall)
+
+    def test_metadata_retries_handshake_and_interrupted_body_then_uses_same_url(self):
+        broken = Mock()
+        broken.__enter__ = Mock(return_value=broken)
+        broken.__exit__ = Mock(return_value=False)
+        broken.read.side_effect = ssl.SSLEOFError("TLS EOF")
+        with patch.object(core, "request", side_effect=[
+                urllib.error.URLError(ssl.SSLEOFError("TLS EOF")), broken, io.BytesIO(b'{"version":"2"}')]) as request, \
+             patch("sys.stdout", io.StringIO()):
+            self.assertEqual(core.get_json("https://example.org/latest"), {"version": "2"})
+        self.assertEqual(request.call_args_list, [(("https://example.org/latest",),)] * 3)
+        self.assertEqual(self.sleep.call_count, 2)
+
+    def test_invalid_metadata_certificate_and_http_403_are_not_retried(self):
+        for value in (io.BytesIO(b'not json'),
+                      urllib.error.URLError(ssl.SSLCertVerificationError("bad certificate")),
+                      urllib.error.HTTPError("https://example.org", 403, "denied", {}, None)):
+            with self.subTest(value=value):
+                kwargs = {"side_effect": value} if isinstance(value, Exception) else {"return_value": value}
+                with patch.object(core, "request", **kwargs) as request, self.assertRaises(Exception):
+                    core.get_json("https://example.org/latest")
+                request.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_interrupted_download_restarts_same_asset_and_hash_without_partial_prefix(self):
+        class Interrupted(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise ssl.SSLEOFError("TLS EOF")
+                return super().read(size)
+        first = Interrupted(b"partial-old-data")
+        first.headers = {"Content-Length": "100"}
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", new_callable=io.StringIO) as output, \
+             patch.object(core, "request", side_effect=[first, self.response(b"new")]) as request:
+            path = Path(directory) / "asset"
+            expected = hashlib.sha256(b"new").hexdigest()
+            self.assertEqual(core.download("https://example.org/v2", path, "test", expected), expected)
+            self.assertEqual(path.read_bytes(), b"new")
+            self.assertEqual(output.getvalue().count("100%"), 1)
+        self.assertTrue(first.closed)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0], request.call_args_list[1])
+
+    def test_hash_mismatch_is_not_retried_and_exhausted_tls_still_fails(self):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", io.StringIO()):
+            path = Path(directory) / "asset"
+            with patch.object(core, "request", return_value=self.response(b"bad")) as request, \
+                 self.assertRaisesRegex(ValueError, "SHA-256"):
+                core.download("https://example.org/v2", path, "test", "0" * 64)
+            request.assert_called_once()
+            self.sleep.assert_not_called()
+            with patch.object(core, "request", side_effect=ssl.SSLEOFError("TLS EOF")) as request, \
+                 self.assertRaises(ssl.SSLEOFError):
+                core.download("https://example.org/v2", path, "test")
+            self.assertEqual(request.call_count, 3)
+
     def test_complete_local_update_keeps_old_install_and_switches_atomically(self):
         with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", io.StringIO()):
             provider = local.Local("localsend", Path(directory))
@@ -265,6 +374,33 @@ class DownloadTests(unittest.TestCase):
             self.assertIn("commit:" + "a" * 40, change.data["url"])
             self.assertNotIn("latest", change.data["url"])
 
+    def test_helium_pins_official_xz_asset_and_activates_wrapped_directory(self):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", io.StringIO()):
+            provider = local.Local("helium", Path(directory))
+            old = provider.base / "helium-0.20.0.1"
+            old.mkdir(parents=True)
+            (provider.base / "current").symlink_to(old)
+            payload = io.BytesIO()
+            with tarfile.open(fileobj=payload, mode="w:xz") as tar:
+                for name in ("helium", "helium-wrapper", "product_logo_256.png"):
+                    info = tarfile.TarInfo("helium-0.21.1.1-x86_64_linux/" + name)
+                    info.mode, info.size = 0o755, 3
+                    tar.addfile(info, io.BytesIO(b"new"))
+            digest = hashlib.sha256(payload.getvalue()).hexdigest()
+            url = "https://github.com/imputnet/helium-linux/releases/download/0.21.1.1/helium-0.21.1.1-x86_64_linux.tar.xz"
+            release = {"tag_name": "0.21.1.1", "assets": [
+                {"name": "helium-0.21.1.1-x86_64_linux.tar.xz", "browser_download_url": url,
+                 "digest": "sha256:" + digest}]}
+            with patch.object(local, "get_json", return_value=release) as metadata:
+                change = provider.plan()[0]
+            metadata.assert_called_once_with("https://api.github.com/repos/imputnet/helium-linux/releases/latest")
+            self.assertEqual(change.data, {"url": url, "sha256": digest})
+            with patch.object(core, "request", return_value=self.response(payload.getvalue())):
+                provider.apply(change)
+            self.assertEqual(provider.current(), "0.21.1.1")
+            self.assertEqual((provider.base / "current/helium-wrapper").read_bytes(), b"new")
+            self.assertTrue(old.is_dir())
+
     def test_bad_archive_never_replaces_current(self):
         with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", io.StringIO()):
             provider = local.Local("localsend", Path(directory))
@@ -284,6 +420,29 @@ class DownloadTests(unittest.TestCase):
 
 
 class HomeManagerTests(unittest.TestCase):
+    def test_activation_uses_local_built_generation_and_preserves_existing_nix_config(self):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", io.StringIO()):
+            root = Path(directory)
+            source, snapshot, target = (root / name for name in ("source", "work/home-manager", "generation"))
+            for path in (source, snapshot, target):
+                path.mkdir(parents=True)
+            (source / "flake.lock").write_text("old")
+            (snapshot / "flake.lock").write_text("new")
+            (snapshot / "result").symlink_to(target)
+            provider = nix.HomeManager(root / "work", {"home_manager_dir": str(source)})
+            provider.ref, provider.generation, provider.original_lock = "ref", "old-generation", b"old"
+            provider.original_hash = nix.tree_hash(source)
+            provider.state = root / "state"
+            with patch.object(provider, "check_unchanged"), patch.object(nix, "run_nix") as build, \
+                 patch.object(nix, "live") as live, patch.dict(os.environ, {"NIX_CONFIG": "max-jobs = 2"}):
+                provider.apply(core.Change("home-manager", "old", "new", data={"target": str(target)}))
+                config = live.call_args.kwargs["env"]["NIX_CONFIG"]
+                self.assertIn("max-jobs = 2\nsubstitute = false", config)
+                self.assertEqual(os.environ["NIX_CONFIG"], "max-jobs = 2")
+            build.assert_called_once()
+            live.assert_called_once()
+            self.assertEqual((source / "flake.lock").read_text(), "new")
+
     def test_runtime_already_latest_format_is_not_a_check_failure(self):
         text = ("Determinate Nixd daemon version: 3.23.3\n"
                 "Determinate Nixd client version: 3.23.3\n"
@@ -373,6 +532,9 @@ class HomeManagerTests(unittest.TestCase):
 
 
 class ProgressTests(unittest.TestCase):
+    def test_nix_ansi_color_is_removed_without_question_mark_escape_fragments(self):
+        self.assertEqual(core.clean_text("\x1b[35;1mwarning:\x1b[0m TLS EOF"), "warning: TLS EOF")
+
     def setUp(self):
         core.configure_output()
         self.addCleanup(core.configure_output)
@@ -433,6 +595,53 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("real error", output.getvalue())
         self.assertIn("broken-json", output.getvalue())
 
+    def test_nix_network_warnings_collapse_html_and_different_store_paths(self):
+        with patch.object(core, "VERBOSE", False), patch("sys.stdout", new_callable=io.StringIO) as output:
+            renderer = NixProgress()
+            for name in ("first", "second", "first"):
+                message = (f"warning: unable to download 'https://cache.example/{name}.narinfo': HTTP error 429\n"
+                           "\nresponse body:\n<!DOCTYPE html>\n<html>Rate limited</html>; retrying in 100 ms (attempt 1/5)")
+                renderer.line("@nix " + json.dumps({"action": "msg", "level": 1, "msg": message}))
+            renderer.finish()
+            renderer.line('@nix {"action":"msg","level":0,"msg":"signature verification failed"}')
+        text = output.getvalue()
+        self.assertIn("cache.example", text)
+        self.assertIn("HTTP error 429", text)
+        self.assertIn("共 3 次警告", text)
+        self.assertNotIn("<html>", text)
+        self.assertNotIn("<html>", "\n".join(renderer.logs))
+        self.assertIn("signature verification failed", text)
+        self.assertEqual(text.count("重复警告将汇总"), 1)
+
+    def test_nix_distinct_network_failures_remain_visible_and_verbose_is_complete(self):
+        messages = ["warning: unable to download 'https://cache.example/a': HTTP error 429\nresponse body:\n<html>limit</html>",
+                    "warning: unable to download 'https://other.example/a': HTTP error 429",
+                    "warning: unable to download 'https://cache.example/b': HTTP error 200 (curl error: Timeout was reached)"]
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose), patch.object(core, "VERBOSE", verbose), \
+                 patch("sys.stdout", new_callable=io.StringIO) as output:
+                renderer = NixProgress()
+                for message in messages:
+                    renderer.line("@nix " + json.dumps({"action": "msg", "level": 1, "msg": message}))
+                renderer.finish()
+                text = output.getvalue()
+                self.assertIn("other.example", text)
+                self.assertIn("Timeout was reached", text)
+                self.assertEqual("<html>limit</html>" in text, verbose)
+
+    def test_nix_failure_tail_does_not_expand_html_again(self):
+        message = "warning: unable to download 'https://cache.example/a': HTTP error 429\nresponse body:\n<html>limit</html>"
+        process = Mock()
+        process.stdout = io.StringIO("@nix " + json.dumps({"action": "msg", "level": 1, "msg": message}) + "\n")
+        process.wait.return_value = 1
+        with patch.object(core, "VERBOSE", False), \
+             patch("client.nix_progress.subprocess.Popen", return_value=process), \
+             patch("sys.stdout", new_callable=io.StringIO) as output, self.assertRaises(RuntimeError):
+            run_nix(["nix", "build", "example"])
+        self.assertIn("HTTP error 429", output.getvalue())
+        self.assertNotIn("<html>", output.getvalue())
+        self.assertNotIn("100%", output.getvalue())
+
     def test_nix_process_failure_is_not_reported_as_success(self):
         process = Mock()
         process.stdout = io.StringIO('@nix {"action":"msg","msg":"build failed"}\n')
@@ -445,6 +654,23 @@ class ProgressTests(unittest.TestCase):
 
 class ChatTests(unittest.TestCase):
     URL = "https://qqdl.gtimg.cn/qqfile/QQNTV2/release/QQ_3.2.34_amd64.deb"
+
+    def test_apt_retries_transient_network_failure_before_using_index(self):
+        for message in ("Could not handshake: TLS connection terminated", "502 Bad Gateway"):
+            with self.subTest(message=message), \
+                 patch.object(chat.source, "in_chat", side_effect=[RuntimeError(message), ""]) as run, \
+                 patch.object(chat.source.time, "sleep") as sleep:
+                chat.source.refresh_apt()
+                self.assertEqual(run.call_count, 2)
+                sleep.assert_called_once_with(1)
+
+    def test_apt_exhausted_network_failure_and_signature_failure_still_fail(self):
+        for message, count in (("Connection failed", 3), ("The following signatures were invalid", 1)):
+            with self.subTest(message=message), \
+                 patch.object(chat.source, "in_chat", side_effect=RuntimeError(message)) as run, \
+                 patch.object(chat.source.time, "sleep"), self.assertRaises(RuntimeError):
+                chat.source.refresh_apt()
+            self.assertEqual(run.call_count, count)
 
     def test_qq_signing_matches_official_api_and_keeps_same_installer(self):
         signed = self.URL + "?sign=abc&t=123"

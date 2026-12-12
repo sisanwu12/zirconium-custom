@@ -167,6 +167,7 @@ def main(argv=None):
         config = json.loads(args.config.read_text()) if args.config.exists() else {}
         if os.geteuid() == 0:
             raise ValueError("请用普通用户运行 update；仅在明确需要时由程序请求 sudo")
+        core.configure_network(config)
         state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "zirconium-updater"
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (state / "update.lock").open("a") as lock:

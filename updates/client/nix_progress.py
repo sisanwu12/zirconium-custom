@@ -4,6 +4,8 @@ Protocol: Nix libutil logging.hh (ActivityType / ResultType). Unknown events
 fall back to text so a newer Nix release does not silently hide diagnostics.
 """
 import json
+import re
+from urllib.parse import urlsplit
 from pathlib import Path
 import subprocess
 from collections import deque
@@ -18,6 +20,30 @@ class NixProgress:
         self.transfers = {}
         self.counters = {}
         self.logs = deque(maxlen=30)
+        self.network_warnings = {}
+
+    def diagnostic(self, message, level=0):
+        # A single daemon warning can contain a complete HTML error page.
+        # Group network failures across store paths, retaining full text in -v.
+        match = re.search(r"unable to download ['\"](https?://[^'\"]+)['\"]: ([^\n]+)", message)
+        if not core.VERBOSE and level == 1 and match:
+            host = urlsplit(match[1]).hostname
+            reason = re.split(r"; retrying", match[2], maxsplit=1)[0]
+            key = (host, reason)
+            self.network_warnings[key] = self.network_warnings.get(key, 0) + 1
+            if self.network_warnings[key] == 1:
+                compact = f"warning: Nix 缓存 {host}: {reason}（重复警告将汇总；--verbose 查看完整日志）"
+                self.logs.append(compact)
+                say(compact)
+            return
+        self.logs.append(message)
+        if level <= 1 or core.VERBOSE:
+            say(message)
+
+    def finish(self):
+        for (host, reason), count in self.network_warnings.items():
+            if count > 1:
+                say(f"  Nix 缓存 {host}: {reason} · 共 {count} 次警告（含重试）")
 
     def line(self, line):
         if not line.startswith("@nix "):
@@ -36,9 +62,7 @@ class NixProgress:
                 status("  Nix: " + (event.get("text") or self.label(identity)))
         elif action == "msg":
             message = event.get("msg", "")
-            self.logs.append(message)
-            if event.get("level", 0) <= 1 or core.VERBOSE:
-                say(message)
+            self.diagnostic(message, event.get("level", 0))
         elif action == "result":
             fields = event.get("fields", [])
             kind = event.get("type")
@@ -87,6 +111,7 @@ def run_nix(args):
         for line in process.stdout:
             renderer.line(line)
         code = process.wait()
+        renderer.finish()
         if code:
             if not core.VERBOSE and renderer.logs:
                 say("Nix 最近日志：\n" + "\n".join(renderer.logs))

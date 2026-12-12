@@ -15,8 +15,7 @@ APT = ["apt-get", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-confold",
 
 
 def container_command(args):
-    return ["podman", "exec", *(["--tty"] if sys.stdout.isatty() else []), "--user", "0", "--env", "LC_ALL=C",
-            "--env", "DEBIAN_FRONTEND=noninteractive", "chat", *args]
+    return source.container_command(args, tty=sys.stdout.isatty())
 
 
 class Chat:
