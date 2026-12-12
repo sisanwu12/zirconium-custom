@@ -1,0 +1,31 @@
+#!/bin/sh
+# Forward chat links through the host desktop, even from container-only paths.
+set -eu
+
+host_cwd=$(pwd -P)
+case "$host_cwd" in
+    /run/host) host_cwd=/ ;;
+    /run/host/*) host_cwd=${host_cwd#/run/host} ;;
+esac
+
+# Keep relative files relative to their original directory when falling back.
+if [ "$#" -eq 1 ] && [ -e "$1" ]; then
+    file=$(readlink -f -- "$1")
+    case "$file" in
+        /run/host/*) file=${file#/run/host} ;;
+    esac
+    if [ ! -e "/run/host$file" ]; then
+        printf >&2 'chat xdg-open: file is not shared with the host: %s\n' "$1"
+        exit 2
+    fi
+    set -- "$file"
+fi
+
+if [ ! -d "/run/host$host_cwd" ]; then
+    host_cwd=${HOME:?HOME is required}
+fi
+
+# The host bus is also available in initful Distrobox containers.
+export XDG_RUNTIME_DIR="/run/host/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+exec /usr/bin/host-spawn --no-pty --cwd "$host_cwd" /usr/bin/xdg-open "$@"

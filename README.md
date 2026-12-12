@@ -229,3 +229,7 @@ waydroid show-full-ui
 ```
 
 `VANILLA` 不包含谷歌组件。Waydroid 会话和界面命令以普通用户运行；需要当前桌面为 Wayland 会话。
+
+## 本机桌面集成
+
+桌面应用启动、chat 容器打开宿主浏览器、输入法兼容和 DMS 登录壁纸同步的安装与撤销说明见 [desktop/README.md](desktop/README.md)。这些脚本按需在宿主机执行，不参与系统镜像构建。
