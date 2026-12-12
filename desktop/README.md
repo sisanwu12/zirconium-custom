@@ -1,3 +1,40 @@
+# FlClash 运行但没有窗口
+
+本机 FlClash `0.9.5+2026112607` 在 niri Wayland 会话中进程和托盘仍在运行，
+但没有窗口，应用激活调用超时。重启界面进程并以 `GDK_BACKEND=x11` 启动后，
+窗口、仪表盘和激活响应恢复正常；TUN 辅助服务仍正常运行。
+这与[上游同版本 Wayland 渲染问题](https://github.com/concord-net/FlClash/issues/3124)一致。
+
+安装用户级兼容设置：
+
+```bash
+python3 desktop/install-flclash-x11.py
+```
+
+安装器为菜单入口和已有的 `flclash-url-handler.desktop` 添加 X11 环境变量，
+并为 `app-FlClash@autostart.service` 添加独立的环境变量 drop-in。
+应用重写自启动入口后 drop-in 仍然有效。安装器不启用原本关闭的自启动，
+也不修改订阅、节点或代理设置。不同内容的现有文件会先备份为
+`*.before-flclash-x11-*`；重复运行不会重复添加参数。
+
+安装后需完全退出旧界面进程，再从菜单启动；若旧界面已卡死，先核对 PID
+和可执行文件，再终止该界面进程。重启界面期间代理可能短暂重连。
+不要停止 `flclash-helper.service` 或删除应用数据。
+
+```bash
+systemctl --user show app-FlClash@autostart.service -p Environment
+niri msg windows
+```
+
+修复后的窗口 app-id 为 `Com.follow.clash`。应用开启了“静默启动”时，
+登录后仍会隐藏窗口，从菜单或托盘激活即可显示。
+
+升级后如需恢复原生 Wayland：退出 FlClash，恢复两个桌面入口的备份
+（本次新建的 `~/.local/share/applications/FlClash.desktop` 可直接删除），
+删除 `~/.config/systemd/user/app-FlClash@autostart.service.d/20-x11.conf`，
+再运行 `update-desktop-database ~/.local/share/applications` 和
+`systemctl --user daemon-reload`，最后重新启动 FlClash。
+
 # Bitwarden 自启动后托盘缺失
 
 若 `app-com.bitwarden.desktop@autostart.service` 正在运行，但 DMS 托盘没有图标，
