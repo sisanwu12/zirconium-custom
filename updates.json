@@ -1327,5 +1327,6 @@
     },
     "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/47782101745",
     "promoted_at": "2026-12-14T14:33:56Z"
-  }
+  },
+  "release_interval_days": 7
 }
