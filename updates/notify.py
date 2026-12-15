@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timedelta, timezone
+import fcntl
 import hashlib
 import html
 import http.client
@@ -101,8 +102,39 @@ def available_update(state, now, current_id, current_built_at=""):
     return stable
 
 
-def should_notify(previous, digest, now):
-    return previous.get("digest") != digest or previous.get("date") != now.date().isoformat()
+def send_once(repository, update):
+    """Share durable notification receipts between the timer and update --notify."""
+    suffix = hashlib.sha256(repository.encode()).hexdigest()[:12]
+    directory = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "zirconium-custom"
+    directory.mkdir(parents=True, exist_ok=True)
+    receipt = directory / f"notification-{suffix}.json"
+    legacy = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "zirconium-custom" / receipt.name
+    with receipt.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            previous = json.loads((receipt if receipt.exists() else legacy).read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            previous = {}
+        seen = set(previous.get("digests", []))
+        if previous.get("digest"):
+            seen.add(previous["digest"])
+        if update["digest"] not in seen:
+            subprocess.run(["notify-send", "--app-name=Zirconium Custom", "--icon=software-update-available",
+                            "系统更新可手动安装", html.escape(update_message(update))], check=True, timeout=20)
+            seen.add(update["digest"])
+        elif receipt.exists():
+            return
+        temporary = receipt.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"digests": sorted(seen)}))
+        temporary.replace(receipt)
+
+
+def update_message(update):
+    local_time = parse_time(update["built_at"]).astimezone().strftime("%Y-%m-%d %H:%M")
+    return (f"定制镜像 {update['tag']} 已观察至少 7 天。\n"
+            f"构建时间：{local_time}\n"
+            f"FlClash：{update['inputs']['flclash']['version']}\n"
+            "请在终端执行 update system，预览并单独确认系统更新，完成后自行重启。")
 
 
 def main():
@@ -116,29 +148,9 @@ def main():
     if not update:
         print("没有需要安装的已满 7 天的更新。")
         return
-    local_time = parse_time(update["built_at"]).astimezone().strftime("%Y-%m-%d %H:%M")
-    message = (f"定制镜像 {update['tag']} 已观察至少 7 天。\n"
-               f"构建时间：{local_time}\n"
-               f"FlClash：{update['inputs']['flclash']['version']}\n"
-               "请在终端执行 update system，预览并单独确认系统更新，完成后自行重启。")
-    print(message)
-    if not args.notify:
-        return
-    cache_home = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-    suffix = hashlib.sha256(args.repository.encode()).hexdigest()[:12]
-    cache = cache_home / "zirconium-custom" / ("notification-" + suffix + ".json")
-    try:
-        previous = json.loads(cache.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        previous = {}
-    if not should_notify(previous, update["digest"], now):
-        return
-    subprocess.run(["notify-send", "--app-name=Zirconium Custom", "--icon=software-update-available",
-                    "系统更新可手动安装", html.escape(message)], check=True, timeout=20)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cache.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"digest": update["digest"], "date": now.date().isoformat()}))
-    temporary.replace(cache)
+    print(update_message(update))
+    if args.notify:
+        send_once(args.repository, update)
 
 
 if __name__ == "__main__":

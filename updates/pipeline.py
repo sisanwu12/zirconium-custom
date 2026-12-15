@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Detect immutable inputs, build only on change, promote the same image after 7d."""
+"""Detect changed inputs and promote the newest aged candidate at most weekly."""
 
 import base64
 from datetime import datetime, timedelta, timezone
@@ -20,6 +20,7 @@ BASE = "ghcr.io/zirconium-dev/zirconium"
 STATE_BRANCH = "update-state"
 STATE_FILE = "updates.json"
 WAIT_DAYS = 7
+RELEASE_INTERVAL_DAYS = 7
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -90,12 +91,12 @@ class GitHub:
         return state
 
     def save_state(self, state):
-        # Keep all waiting images and recent history; old history stays in git.
+        # Aged candidates can still be waiting for the weekly release.
         recent = {item["digest"] for item in state["candidates"][-20:]}
-        stable_digest = (state.get("stable") or {}).get("digest")
+        stable = state.get("stable")
         state["candidates"] = [item for item in state["candidates"]
-                               if item["digest"] in recent or item["digest"] == stable_digest
-                               or parse_time(item["built_at"]) + timedelta(days=WAIT_DAYS) > utcnow()]
+                               if item["digest"] in recent or not stable
+                               or parse_time(item["built_at"]) >= parse_time(stable["built_at"])]
         if self.state_sha is None:
             # Use the existing main commit to initialize a separate metadata branch.
             ref = self.api(f"repos/{self.repository}/git/ref/heads/"
@@ -143,8 +144,8 @@ def flclash_release(github):
     digest = asset.get("digest") or ""
     if not DIGEST_RE.fullmatch(digest):
         raise ValueError("FlClash asset has no published SHA-256; manual review required")
-    return {"version": version, "sha256": digest.removeprefix("sha256:"),
-            "url": asset["browser_download_url"]}
+    # Containerfile constructs the download URL. Repository renames don't change the RPM.
+    return {"version": version, "sha256": digest.removeprefix("sha256:")}
 
 
 def package_names():
@@ -174,6 +175,8 @@ def parse_packages(output):
         if not line.startswith("ZCUSTOM:"):
             continue
         name, nevra = line.removeprefix("ZCUSTOM:").split("|", 1)
+        if name == "gpg-pubkey":  # RPM also lists signing keys with architecture "(none)".
+            continue
         if not re.fullmatch(r"[a-zA-Z0-9+_.:~^-]+", nevra):
             raise ValueError("Unexpected RPM version: " + repr(nevra))
         packages.setdefault(name, set()).add(nevra)
@@ -186,35 +189,52 @@ def rpm_versions(base, names):
     query = ["repoquery", "--available", "--arch=x86_64,noarch", "--latest-limit=1",
              "--queryformat=ZCUSTOM:%{name}|%{full_nevra}\\n"]
     direct_command = shlex.join(["dnf5", "--refresh", *query, *names])
-    dependency_command = shlex.join(["dnf5", *query, "--providers-of=requires", "--recursive", *names])
+    # Match Containerfile's pinned transaction in a disposable stage. Only RPMs
+    # added or upgraded by DNF should trigger rebuilds independently of the base.
+    snapshot = shlex.join(["rpm", "-qa", "--qf",
+                           "ZCUSTOM:%{NAME}|%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\n"])
     with tempfile.TemporaryDirectory() as directory:
         probe = Path(directory) / "Containerfile"
         output = Path(directory) / "output"
         probe.write_text("ARG BASE_IMAGE=" + BASE + ":latest\nFROM ${BASE_IMAGE} AS query\n"
                          "RUN mkdir -p /query && " + direct_command + " > /query/direct.txt && "
-                         + dependency_command + " > /query/dependencies.txt\n"
+                         + snapshot + " > /query/before.txt && "
+                         "dnf5 install -y $(sed -n 's/^ZCUSTOM:[^|]*|//p' /query/direct.txt) && "
+                         + snapshot + " > /query/after.txt\n"
                          "FROM scratch\nCOPY --from=query /query/ /\n")
         run("docker", "buildx", "build", "--file", str(probe), "--platform", "linux/amd64",
             "--build-arg", "BASE_IMAGE=" + base, "--no-cache", "--pull",
             "--output", "type=local,dest=" + str(output), directory)
         direct = parse_packages((output / "direct.txt").read_text())
-        dependencies = parse_packages((output / "dependencies.txt").read_text())
+        before = parse_packages((output / "before.txt").read_text())
+        after = parse_packages((output / "after.txt").read_text())
     if set(names) - direct.keys():
         raise ValueError("RPM packages unavailable: " + ", ".join(sorted(set(names) - direct.keys())))
+    if not before or any(not set(versions).issubset(after.get(name, []))
+                         for name, versions in direct.items()):
+        raise ValueError("RPM transaction did not install the requested versions")
+    dependencies = {name: versions for name, versions in after.items()
+                    if name not in direct and before.get(name) != versions}
     return {"direct": direct, "dependencies": dependencies}
 
 
 def recipe_hash():
-    paths = [ROOT / "Containerfile", ROOT / ".dockerignore"] + [path for path in (ROOT / "updates").rglob("*")
-                                             if path.is_file() and "__pycache__" not in path.parts]
+    # Only files copied into the image affect its contents.
+    paths = [ROOT / name for name in ("Containerfile", ".dockerignore", "updates/packages.txt",
+                                      "updates/notify.py", "updates/update")]
+    paths.extend(path for directory in ("client", "systemd")
+                 for path in (ROOT / "updates" / directory).rglob("*")
+                 if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc")
     return fingerprint({str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
                         for path in sorted(paths)})
 
 
 def apply_wait_policy(state):
     """Apply the current wait to existing candidates without restarting their age."""
-    changed = state.get("wait_days") != WAIT_DAYS
+    changed = (state.get("wait_days") != WAIT_DAYS or
+               state.get("release_interval_days") != RELEASE_INTERVAL_DAYS)
     state["wait_days"] = WAIT_DAYS
+    state["release_interval_days"] = RELEASE_INTERVAL_DAYS
     for item in [*state["candidates"], state.get("stable")]:
         if item is None:
             continue
@@ -224,7 +244,7 @@ def apply_wait_policy(state):
     return changed
 
 
-def eligible_candidate(state, now):
+def eligible_candidate(state, now, emergency_digest=""):
     eligible = [item for item in state["candidates"]
                 if not item.get("blocked", False)
                 and parse_time(item["built_at"]) + timedelta(days=WAIT_DAYS) <= now]
@@ -232,6 +252,16 @@ def eligible_candidate(state, now):
     if stable:
         eligible = [item for item in eligible
                     if parse_time(item["built_at"]) > parse_time(stable["built_at"])]
+    if emergency_digest:
+        if DIGEST_RE.fullmatch(emergency_digest):
+            for item in eligible:
+                if item["digest"] == emergency_digest:
+                    return item
+        raise ValueError("Emergency digest must identify a newer, unblocked, 7-day-old candidate")
+    if stable and eligible:
+        earliest = parse_time(stable["promoted_at"]) + timedelta(days=RELEASE_INTERVAL_DAYS)
+        if now < earliest:
+            return None
     return max(eligible, key=lambda item: parse_time(item["built_at"]), default=None)
 
 
@@ -247,15 +277,17 @@ def block_candidate(state, digest):
         item["blocked"] = True
 
 
-def promote(state, image, now):
-    candidate = eligible_candidate(state, now)
+def promote(state, image, now, emergency_digest=""):
+    candidate = eligible_candidate(state, now, emergency_digest)
     if not candidate:
-        print("No new candidate has completed the 7-day wait.", flush=True)
+        print("Waiting for an aged candidate or the weekly release window.", flush=True)
         return False
     # Retag the existing bytes. Rebuilding here would invalidate the waiting period.
     run("docker", "buildx", "imagetools", "create", "--prefer-index=false",
         "--tag", image + ":stable", "--tag", image + ":latest", image + "@" + candidate["digest"])
     state["stable"] = {**candidate, "promoted_at": stamp(now)}
+    if emergency_digest:
+        state["stable"]["emergency"] = True
     print("Promoted aged candidate: " + candidate["tag"], flush=True)
     return True
 
@@ -296,7 +328,10 @@ def summary(state, message):
     stable = state.get("stable")
     lines = ["## Zirconium Custom updates", "", message,
              "", "Stable: " + (stable["tag"] if stable else "No candidate has aged 7 days yet."),
-             "", "| Candidate | Built (UTC) | Eligible (UTC) | Blocked |",
+             "Next regular release no earlier than: " + (
+                 stamp(parse_time(stable["promoted_at"]) + timedelta(days=RELEASE_INTERVAL_DAYS))
+                 if stable else "after the first 7-day observation"),
+             "", "| Candidate | Built (UTC) | Observation ends (UTC) | Blocked |",
              "| --- | --- | --- | --- |"]
     for item in state["candidates"][-20:]:
         lines.append(f"| {item['tag']} | {item['built_at']} | {item['ready_at']} | {item['blocked']} |")
@@ -310,6 +345,10 @@ def main():
     repository = os.environ["GITHUB_REPOSITORY"].lower()
     image = "ghcr.io/" + repository
     github = GitHub(repository, os.environ["GH_TOKEN"])
+    emergency = os.environ.get("EMERGENCY_DIGEST", "").strip()
+    if emergency and (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                      or os.environ.get("BLOCK_DIGEST") or os.environ.get("FORCE_REBUILD") == "true"):
+        raise ValueError("Emergency promotion requires a separate manual workflow dispatch")
     state = github.load_state()
     if apply_wait_policy(state):
         github.save_state(state)
@@ -317,8 +356,11 @@ def main():
         block_candidate(state, os.environ["BLOCK_DIGEST"].strip())
         github.save_state(state)
     # Promotion is independent: constant new releases must not starve older candidates.
-    if promote(state, image, utcnow()):
+    if promote(state, image, utcnow(), emergency):
         github.save_state(state)
+    if emergency:
+        summary(state, "Emergency promotion of reviewed digest: " + emergency)
+        return
     try:
         digest = base_digest()
         inputs = {"base_digest": digest, "flclash": flclash_release(github),

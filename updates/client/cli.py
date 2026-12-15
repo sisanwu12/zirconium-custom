@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import notify
 
 from . import core
 from .core import capture, config_home, confirm, say, detail, status, clear_status
@@ -179,12 +180,16 @@ def main(argv=None):
                 backends, all_mode = providers(selected, Path(directory), config)
                 plan, errors = collect(backends, all_mode)
                 show_plan(plan, errors)
-                if args.notify and (plan or errors):
-                    message = "\n".join(f"{c.key}: {c.old} → {c.new}" for _, c in plan)
+                if args.notify:
+                    for backend, change in plan:
+                        if change.system:
+                            notify.send_once(backend.repository, change.data)
+                    message = "\n".join(f"{c.key}: {c.old} → {c.new}" for _, c in plan if not c.system)
                     if errors:
                         message += "\n检查失败：" + ", ".join(errors)
-                    capture(["notify-send", "--app-name=统一更新", "软件更新检查",
-                             html.escape(message + "\n在终端运行 update 查看并确认。")])
+                    if message:
+                        capture(["notify-send", "--app-name=统一更新", "软件更新检查",
+                                 html.escape(message + "\n在终端运行 update 查看并确认。")])
                 if args.check or args.notify:
                     return 1 if errors else 0
                 return execute(plan, errors)

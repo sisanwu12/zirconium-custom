@@ -38,14 +38,72 @@ def candidate(age, number, **overrides):
 
 
 def state(*candidates, stable=None):
-    return {"schema": 1, "repository": "example/custom", "wait_days": 7,
+    return {"schema": 1, "repository": "example/custom", "wait_days": 7, "release_interval_days": 7,
             "candidates": list(candidates), "stable": stable}
 
 
 class PromotionTests(unittest.TestCase):
+    def test_migration_uses_previous_real_release_and_keeps_waiting_candidates(self):
+        stable = candidate(22, 1, promoted_at=pipeline.stamp(NOW - timedelta(days=7)))
+        newest = candidate(8, 3)
+        data = state(candidate(12, 2), newest, candidate(7, 4, blocked=True),
+                     candidate(5, 5), stable=stable)
+        del data["release_interval_days"]
+        self.assertTrue(pipeline.apply_wait_policy(data))
+        self.assertEqual(data["release_interval_days"], 7)
+        self.assertIsNone(pipeline.eligible_candidate(data, NOW - timedelta(seconds=1)))
+        self.assertEqual(pipeline.eligible_candidate(data, NOW), newest)
+        with patch.object(pipeline, "run") as run:
+            self.assertTrue(pipeline.promote(data, "example", NOW))
+            self.assertFalse(pipeline.promote(data, "example", NOW + timedelta(days=6)))
+            run.assert_called_once()
+        self.assertEqual(pipeline.eligible_candidate(data, NOW + timedelta(days=7))["tag"], "candidate-5")
+
+    def test_aged_candidate_is_not_lost_to_history_limit(self):
+        stable = candidate(25, 1, promoted_at=pipeline.stamp(NOW - timedelta(days=6)))
+        older = candidate(10, 2)
+        data = state(older, *(candidate(1, i) for i in range(3, 30)), stable=stable)
+        github = pipeline.GitHub("example/custom", "test")
+        github.state_sha = "abc"
+        with patch.object(github, "api", return_value={"content": {"sha": "new"}}):
+            github.save_state(data)
+        self.assertIn(older, data["candidates"])
+
+    def test_emergency_only_bypasses_interval_for_requested_aged_digest(self):
+        stable = candidate(20, 1, promoted_at=pipeline.stamp(NOW - timedelta(days=1)))
+        good = candidate(10, 2)
+        data = state(good, candidate(8, 3), candidate(7, 4, blocked=True),
+                     candidate(1, 5), candidate(25, 6), stable=stable)
+        for bad in [candidate(8, n)["digest"] for n in (1, 4, 5, 6, 7)] + ["bad"]:
+            with self.assertRaises(ValueError):
+                pipeline.eligible_candidate(data, NOW, bad)
+        with patch.object(pipeline, "run"):
+            self.assertTrue(pipeline.promote(data, "example", NOW, good["digest"]))
+        self.assertEqual(data["stable"]["digest"], good["digest"])
+        self.assertTrue(data["stable"]["emergency"])
+        self.assertIsNone(pipeline.eligible_candidate(data, NOW + timedelta(days=6)))
+
+    def test_dispatch_only_emergency_and_no_build(self):
+        item = candidate(8, 1)
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/custom", "GH_TOKEN": "test",
+                                     "EMERGENCY_DIGEST": item["digest"], "GITHUB_EVENT_NAME": "schedule",
+                                     "BLOCK_DIGEST": "", "FORCE_REBUILD": ""}), \
+             patch.object(pipeline, "utcnow", return_value=NOW), \
+             patch.object(pipeline, "GitHub") as github, patch.object(pipeline, "run") as run, \
+             patch.object(pipeline, "base_digest") as detect, patch.object(pipeline, "summary"):
+            github.return_value.load_state.return_value = state(item)
+            with self.assertRaises(ValueError):
+                pipeline.main()
+            run.assert_not_called()
+            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            pipeline.main()
+            run.assert_called_once()
+            github.return_value.save_state.assert_called_once()
+            detect.assert_not_called()
+
     def test_existing_candidates_adopt_seven_days_without_rebuilding(self):
         update = candidate(8, 2)
-        stable = candidate(20, 1)
+        stable = candidate(20, 1, promoted_at=pipeline.stamp(NOW - timedelta(days=8)))
         data = state(update, stable=stable)
         data["wait_days"] = 14
         for item in (update, stable):
@@ -112,12 +170,30 @@ class DetectionTests(unittest.TestCase):
             self.assertNotIn("--push", args)
             output = Path(args[args.index("--output") + 1].split("dest=", 1)[1])
             output.mkdir()
-            (output / "direct.txt").write_text("ZCUSTOM:waydroid|waydroid-0:1.2-1.noarch\n")
-            (output / "dependencies.txt").write_text("ZCUSTOM:python3|python3-0:3.14-1.x86_64\n")
+            probe = Path(args[args.index("--file") + 1]).read_text()
+            self.assertIn("dnf5 install -y", probe)
+            self.assertNotIn("--recursive", probe)
+            direct = "ZCUSTOM:waydroid|waydroid-0:1.2-1.noarch\n"
+            base = "ZCUSTOM:unchanged|unchanged-0:1.0-1.noarch\n"
+            (output / "direct.txt").write_text(direct)
+            (output / "before.txt").write_text(base + "ZCUSTOM:python3|python3-0:3.13-1.x86_64\n")
+            (output / "after.txt").write_text(base + direct + "ZCUSTOM:python3|python3-0:3.14-1.x86_64\n"
+                                               "ZCUSTOM:libfoo|libfoo-0:1-1.x86_64\n"
+                                               "ZCUSTOM:gpg-pubkey|gpg-pubkey-0:1-1.(none)\n")
         with patch.object(pipeline, "run", side_effect=export):
             versions = pipeline.rpm_versions("base@sha256:" + "a" * 64, ["waydroid"])
         self.assertEqual(versions["direct"]["waydroid"], ["waydroid-0:1.2-1.noarch"])
-        self.assertIn("python3", versions["dependencies"])
+        self.assertEqual(set(versions["dependencies"]), {"python3", "libfoo"})
+
+    def test_flclash_repository_rename_does_not_trigger_a_build(self):
+        api = Mock()
+        def release(url, digest):
+            api.api.return_value = {"tag_name": "v1.2.3", "assets": [{
+                "name": "FlClash-1.2.3-linux-amd64.rpm", "digest": "sha256:" + digest * 64,
+                "browser_download_url": url}]}
+            return pipeline.flclash_release(api)
+        self.assertEqual(release("old", "a"), release("new", "a"))
+        self.assertNotEqual(release("old", "a"), release("new", "b"))
 
     def test_amd64_digest_selected_independently_of_other_platforms(self):
         import json
@@ -257,7 +333,7 @@ class NotificationTests(unittest.TestCase):
     def test_notification_cli_only_runs_notify_send(self):
         update = candidate(7, 1)
         with tempfile.TemporaryDirectory() as cache, \
-             patch.dict(os.environ, {"XDG_CACHE_HOME": cache}), \
+             patch.dict(os.environ, {"XDG_CACHE_HOME": cache, "XDG_STATE_HOME": cache + "/state"}), \
              patch("sys.argv", ["notify.py", "--notify", "--repository", "example/custom"]), \
              patch.object(notify, "fetch_state", return_value=state(update, stable=update)), \
              patch.object(notify, "available_update", return_value=update), \
@@ -289,11 +365,32 @@ class NotificationTests(unittest.TestCase):
                                                 NOW - timedelta(seconds=1), "old"))
         self.assertEqual(notify.available_update(state(update, stable=update), NOW, "old"), update)
 
-    def test_repeat_notification_at_most_once_per_day(self):
-        previous = {"digest": "a", "date": NOW.date().isoformat()}
-        self.assertFalse(notify.should_notify(previous, "a", NOW))
-        self.assertTrue(notify.should_notify(previous, "b", NOW))
-        self.assertTrue(notify.should_notify(previous, "a", NOW + timedelta(days=1)))
+    def test_once_per_digest_across_dates_and_legacy_cache(self):
+        with tempfile.TemporaryDirectory() as home, \
+             patch.dict(os.environ, {"XDG_CACHE_HOME": home, "XDG_STATE_HOME": home + "/state"}), \
+             patch.object(notify.subprocess, "run") as run:
+            old, new = candidate(20, 1), candidate(7, 2)
+            suffix = notify.hashlib.sha256(b"example/custom").hexdigest()[:12]
+            cache = Path(home) / "zirconium-custom" / f"notification-{suffix}.json"
+            cache.parent.mkdir()
+            cache.write_text(json.dumps({"digest": old["digest"], "date": "2001-01-01"}))
+            notify.send_once("example/custom", old)
+            run.assert_not_called()
+            cache.unlink()
+            for item in (new, new, old):
+                notify.send_once("example/custom", item)
+            run.assert_called_once()
+            notify.send_once("other/custom", new)
+            self.assertEqual(run.call_count, 2)
+
+    def test_failed_notification_can_retry(self):
+        with tempfile.TemporaryDirectory() as home, \
+             patch.dict(os.environ, {"XDG_CACHE_HOME": home, "XDG_STATE_HOME": home + "/state"}), \
+             patch.object(notify.subprocess, "run", side_effect=[OSError, None]) as run:
+            with self.assertRaises(OSError):
+                notify.send_once("example/custom", candidate(7, 1))
+            notify.send_once("example/custom", candidate(7, 1))
+            self.assertEqual(run.call_count, 2)
 
 
 if __name__ == "__main__":

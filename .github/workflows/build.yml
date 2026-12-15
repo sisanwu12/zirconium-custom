@@ -21,6 +21,10 @@ on:
         description: Block an unpromoted candidate (full sha256 digest)
         type: string
         default: ''
+      emergency_digest:
+        description: Publish this aged candidate early (full sha256 digest, still requires 7 days)
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -50,4 +54,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FORCE_REBUILD: ${{ inputs.force_rebuild }}
           BLOCK_DIGEST: ${{ inputs.block_digest }}
+          EMERGENCY_DIGEST: ${{ inputs.emergency_digest }}
         run: python3 updates/pipeline.py

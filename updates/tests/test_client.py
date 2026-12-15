@@ -97,9 +97,13 @@ class WorkflowTests(unittest.TestCase):
                  patch.object(cli.os, "geteuid", return_value=1000), \
                  patch.object(cli, "providers", return_value=([], True)), \
                  patch.object(cli, "collect", return_value=(self.plan, [])), \
-                 patch.object(cli, "capture"), patch.object(cli, "execute") as execute:
+                 patch.object(cli.notify, "send_once") as send, \
+                 patch.object(cli, "capture") as capture, patch.object(cli, "execute") as execute:
                 self.assertEqual(cli.main([*flags, "--config", directory + "/missing"]), 0)
                 execute.assert_not_called()
+                self.assertEqual(send.call_count, int("--notify" in flags))
+                if "--notify" in flags:
+                    self.assertNotIn("system:", capture.call_args.args[0][-1])
 
     def test_selectors_are_exact_deduplicated_and_reject_unknown(self):
         self.assertEqual(cli.selectors(["vscode,helium", "code", "wechat"]), ["code", "helium", "chat:wechat"])
@@ -119,12 +123,22 @@ class SystemTests(unittest.TestCase):
     def test_countdown_boundaries_and_blocked(self):
         items = [candidate(6, 1), candidate(1, 2), candidate(5, 3, blocked=True)]
         result = system.pending_candidates({"candidates": items}, NOW, "old")
-        self.assertEqual([seconds for _, seconds in result], [86400 + 1980, 6 * 86400 + 1980])
+        self.assertEqual([int((date - NOW).total_seconds()) for _, date in result],
+                         [86400 + 1980, 6 * 86400 + 1980])
         item = candidate(7)
         expected = NOW + timedelta(minutes=33)
-        self.assertEqual(system.pending_candidates({"candidates": [item]}, NOW, "old")[0][1], 1980)
-        self.assertEqual(system.pending_candidates({"candidates": [item]}, expected, "old")[0][1], 0)
-        self.assertEqual(system.pending_candidates({"candidates": [item]}, expected - timedelta(seconds=1), "old")[0][1], 1)
+        self.assertEqual(system.pending_candidates({"candidates": [item]}, NOW, "old")[0][1], expected)
+
+    def test_weekly_forecast_skips_superseded_candidates_and_accounts_for_delay(self):
+        stable = candidate(20, 1, promoted_at=(NOW - timedelta(days=4)).isoformat())
+        a, b, c = candidate(8, 2), candidate(4, 3), candidate(3, 4)
+        data = {"stable": stable, "release_interval_days": 7,
+                "candidates": [c, b, a, candidate(4, 5, blocked=True)]}
+        slot = NOW + timedelta(days=3, minutes=33)
+        self.assertEqual(system.pending_candidates(data, NOW, "old"),
+                         [(a, None), (b, slot), (c, slot + timedelta(days=7, hours=6))])
+        self.assertEqual(system.pending_candidates(data, NOW + timedelta(days=5), "old"),
+                         [(a, None), (b, None), (c, slot)])
 
     def test_estimated_publication_uses_next_utc_check_plus_ten_minutes(self):
         cases = [
@@ -154,7 +168,7 @@ class SystemTests(unittest.TestCase):
                 self.assertIn("已超过预计发布时间", after)
                 self.assertIn("等待云端发布 stable（尚不可安装）", after)
                 self.assertNotIn("预计还有", after)
-                self.assertEqual(system.pending_candidates({"candidates": [item]}, now, "old")[0][1], 0)
+                self.assertEqual(system.pending_candidates({"candidates": [item]}, now, "old")[0][1], expected)
                 self.assertIsNone(system.notify.available_update({"candidates": [item]}, now, "old"))
 
     def test_before_observation_ends_display_counts_down_to_publication(self):
@@ -165,7 +179,7 @@ class SystemTests(unittest.TestCase):
     def test_forged_ready_date_does_not_shorten_wait(self):
         item = candidate(1, ready_at="2000-01-01T00:00:00Z")
         result = system.pending_candidates({"candidates": [item]}, NOW, "old")
-        self.assertEqual(result[0][1], 6 * 86400 + 1980)
+        self.assertEqual(result[0][1], NOW + timedelta(days=6, minutes=33))
 
     def test_installed_and_older_candidates_do_not_count_down(self):
         a, b, c = candidate(12, 1), candidate(10, 2), candidate(1, 3)

@@ -11,17 +11,19 @@ from . import core
 from .core import Change, capture, live, say
 
 
-def estimated_publication(item):
+def estimated_publication(item, earliest=None):
     # Match build.yml's UTC cron: '23 */6 * * *', then allow 10 minutes.
     ready = notify.parse_time(item["built_at"]).astimezone(timezone.utc) + timedelta(days=notify.WAIT_DAYS)
+    if earliest:
+        ready = max(ready, earliest.astimezone(timezone.utc))
     check = ready.replace(hour=(ready.hour // 6) * 6, minute=23, second=0, microsecond=0)
     if check < ready:
         check += timedelta(hours=6)
     return check + timedelta(minutes=10)
 
 
-def publication_status(item, now):
-    expected = estimated_publication(item)
+def publication_status(item, now, expected=None):
+    expected = expected or estimated_publication(item)
     local_time = expected.astimezone().strftime("%Y-%m-%d %H:%M %Z%z")
     seconds = (expected - now).total_seconds()
     if seconds <= 0:
@@ -37,18 +39,35 @@ def publication_status(item, now):
 
 
 def pending_candidates(state, now, current_id, built_at="", current_digest=""):
+    """Return all newer candidates, marking superseded forecasts with None."""
     stable = state.get("stable") or {}
     baseline = [notify.parse_time(x) for x in (built_at, stable.get("built_at")) if x and x != "local"]
-    result = []
+    items = []
     for item in state.get("candidates", []):
         if item.get("blocked") or item["input_id"] == current_id or item["digest"] == current_digest:
             continue
         built = notify.parse_time(item["built_at"])
         if baseline and built <= max(baseline):
             continue
-        remaining = max(0, math.ceil((estimated_publication(item) - now).total_seconds()))
-        result.append((item, remaining))
-    return sorted(result, key=lambda row: notify.parse_time(row[0]["built_at"]))
+        items.append(item)
+    items.sort(key=lambda item: notify.parse_time(item["built_at"]))
+    # Older repositories still publish as soon as the observation ends.
+    interval = timedelta(days=state.get("release_interval_days", 0))
+    earliest = notify.parse_time(stable["promoted_at"]) + interval if stable and interval else None
+    result = []
+    for item in items:
+        expected = estimated_publication(item, earliest)
+        if interval and result:
+            previous, slot = result[-1]
+            # A delayed job also considers candidates that finished observing since its slot.
+            ready = notify.parse_time(item["built_at"]) + timedelta(days=notify.WAIT_DAYS)
+            if ready <= max(now, slot - timedelta(minutes=10)):
+                result[-1] = (previous, None)
+                expected = slot
+            else:
+                expected = estimated_publication(item, max(slot, now) + interval)
+        result.append((item, expected))
+    return result
 
 
 def image_changes(old, new):
@@ -120,8 +139,11 @@ class System:
         now = datetime.now(timezone.utc)
         previous_inputs = old_inputs
         pending = pending_candidates(state, now, current_id, built_at, digest)
-        for item, _ in (pending if core.VERBOSE else pending[:1]):
-            say(f"  系统候选 {item['tag']}：{publication_status(item, now)}")
+        forecast = [row for row in pending if row[1] is not None]
+        for item, expected in (pending if core.VERBOSE else forecast[:1]):
+            status = (publication_status(item, now, expected) if expected else
+                      "同一发布窗口已有更新的候选，预计跳过")
+            say(f"  系统候选 {item['tag']}：{status}")
             changes = image_changes(previous_inputs, item.get("inputs", {}))
             if core.VERBOSE:
                 say("    变更（首项对比本机，其后对比上一候选）：")
@@ -129,10 +151,11 @@ class System:
                     say("    " + line)
             previous_inputs = item.get("inputs", {})
         if not core.VERBOSE and len(pending) > 1:
-            say(f"  另有 {len(pending) - 1} 个系统候选等待发布；--verbose 查看各自倒计时和变更")
+            say(f"  共 {len(pending)} 个系统候选，预计发布 {len(forecast)} 个。用 --verbose 查看详情")
         if pending:
-            say("  发布时间按满 7 天后的下一次定时检查（UTC 每 6 小时的第 23 分钟）再加 10 分钟估算；"
-                "GitHub 调度或任务可能延迟，实际以 stable 发布为准。")
+            if state.get("release_interval_days"):
+                say(f"  常规发布至少间隔 {state['release_interval_days']} 天，每次只选已观察满 7 天的最新合格候选。")
+            say("  时间按下一次符合条件的定时检查加 10 分钟估算，实际以云端 stable 发布为准。")
         stable = notify.available_update(state, now, current_id, built_at)
         if not stable or stable["digest"] == digest:
             return []
