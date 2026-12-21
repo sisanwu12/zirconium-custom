@@ -1257,14 +1257,14 @@
     }
   ],
   "stable": {
-    "input_id": "0ad823b87f6e87b13f8ce77869a02380e9aec837c57caaf0d5631cc53444d64f",
-    "digest": "sha256:c14902e6b13f708cacf4fa415eafaa71172fd9b9aa999f6816c8d392b540ee2c",
-    "tag": "candidate-20261207T083941Z-47782101745",
-    "built_at": "2026-12-07T08:41:44Z",
-    "ready_at": "2026-12-14T08:41:44Z",
+    "input_id": "a5a77061deb83ca833259ba8037dea298bec09f5ddbf81d367c522803d3433c4",
+    "digest": "sha256:866ce349dccd414df33d95d9c917a4e2699afb24e2b649458f0c57aac3bb22f4",
+    "tag": "candidate-20261213T220005Z-49169355555",
+    "built_at": "2026-12-13T22:02:44Z",
+    "ready_at": "2026-12-20T22:02:44Z",
     "blocked": false,
     "inputs": {
-      "base_digest": "sha256:6c6b981843ae60596981323800d93ed86015b40f602afa2c62aee9052591fa9b",
+      "base_digest": "sha256:c0a6121c372602e57dd57f3cec3373f0804b7bdc9ff69566adf3ba8baad6c27d",
       "flclash": {
         "version": "0.9.5",
         "sha256": "3836c81bcd58ebb3cf555fd4b39262d013d6354a1562b8554ec33ac01a92cee2",
@@ -1314,11 +1314,11 @@
           "waydroid-0:1.6.3-2.fc45.noarch"
         ]
       },
-      "recipe": "ddf3fccf8327522c6677c1914f454be0f98991795edcaab0c78071d0c760eb32",
-      "dependency_snapshot": "aba624f6de2f3b55235a23526053b9c8412863b37482d78f94faeb06f8dc160e"
+      "recipe": "7b0fae118dd61081752fc8c227aaa664b4808c7fbf9eddaf88fbe4509eb1acff",
+      "dependency_snapshot": "32a89aad759dfa83e8c7ce77a5af1cef0529c3534bc2c7d125c22ff956685187"
     },
-    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/47782101745",
-    "promoted_at": "2026-12-14T14:33:56Z"
+    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/49169355555",
+    "promoted_at": "2026-12-21T15:50:29Z"
   },
   "release_interval_days": 7
 }
