@@ -1254,18 +1254,17 @@
     }
   ],
   "stable": {
-    "input_id": "a5a77061deb83ca833259ba8037dea298bec09f5ddbf81d367c522803d3433c4",
-    "digest": "sha256:866ce349dccd414df33d95d9c917a4e2699afb24e2b649458f0c57aac3bb22f4",
-    "tag": "candidate-20261213T220005Z-49169355555",
-    "built_at": "2026-12-13T22:02:44Z",
-    "ready_at": "2026-12-20T22:02:44Z",
+    "input_id": "76e77f22a4dce712f6597332e4025bdafe096ebde1f183d5255e9da4457b560c",
+    "digest": "sha256:c21f9015a59875a7f28e86db0567732e039f64465821ba23961468c8e4f00e6e",
+    "tag": "candidate-20261220T214901Z-50684259240",
+    "built_at": "2026-12-20T21:50:36Z",
+    "ready_at": "2026-12-27T21:50:36Z",
     "blocked": false,
     "inputs": {
-      "base_digest": "sha256:c0a6121c372602e57dd57f3cec3373f0804b7bdc9ff69566adf3ba8baad6c27d",
+      "base_digest": "sha256:9170de6c49530807211c991061faf28ef62e29d2c177a9ae9bac7bac9e843d4d",
       "flclash": {
-        "version": "0.9.5",
-        "sha256": "3836c81bcd58ebb3cf555fd4b39262d013d6354a1562b8554ec33ac01a92cee2",
-        "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-amd64.rpm"
+        "version": "0.9.7",
+        "sha256": "3c011d84d799c746cb03e75124a49f8730f2cb59eb2a854c5151c0e3b775fb2a"
       },
       "rpm": {
         "edk2-ovmf": [
@@ -1284,7 +1283,7 @@
           "libvirt-daemon-kvm-0:12.6.0-4.fc45.x86_64"
         ],
         "python3": [
-          "python3-0:3.15.2-1.fc45.x86_64"
+          "python3-0:3.15.3-1.fc45.x86_64"
         ],
         "qemu-kvm": [
           "qemu-kvm-2:11.1.3-1.fc45.x86_64"
@@ -1311,11 +1310,11 @@
           "waydroid-0:1.6.3-2.fc45.noarch"
         ]
       },
-      "recipe": "7b0fae118dd61081752fc8c227aaa664b4808c7fbf9eddaf88fbe4509eb1acff",
-      "dependency_snapshot": "32a89aad759dfa83e8c7ce77a5af1cef0529c3534bc2c7d125c22ff956685187"
+      "recipe": "5be332fb68105de7a147f36d08313761d47d7dec23ff81ff2048a640e75c2be2",
+      "dependency_snapshot": "3cd3326e9fc6bf1d3cbb09756bd8125614777221925e875b73a844275ea69644"
     },
-    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/49169355555",
-    "promoted_at": "2026-12-21T15:50:29Z"
+    "run_url": "https://github.com/sisanwu12/zirconium-custom/actions/runs/50684259240",
+    "promoted_at": "2026-12-28T22:45:50Z"
   },
   "release_interval_days": 7
 }
